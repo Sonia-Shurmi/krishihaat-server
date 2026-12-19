@@ -1,5 +1,5 @@
 import express, { Router } from "express";
-import { verifyToken, verifyUser } from "../../middlewares/auth.middleware.js";
+import { verifyAdmin, verifyToken, verifyUser } from "../../middlewares/auth.middleware.js";
 import * as paymentController from "./payment.controller.js";
 
 export const paymentRoutes = Router();
@@ -7,6 +7,10 @@ export const paymentRoutes = Router();
 // Buyer initiates payment for their own pending order (provider: sslcommerz|stripe)
 paymentRoutes.post("/initiate", verifyToken, verifyUser, paymentController.initiatePayment);
 paymentRoutes.get("/my", verifyToken, verifyUser, paymentController.getMyPayments);
+
+// Admin
+paymentRoutes.get("/admin/summary", verifyToken, verifyAdmin, paymentController.getAdminTransactionsSummary);
+paymentRoutes.get("/admin", verifyToken, verifyAdmin, paymentController.getAdminPayments);
 
 // SSLCommerz callbacks (server-to-server/browser redirect posts). No auth header.
 paymentRoutes.post("/ssl/success/:tranId", paymentController.sslSuccess);

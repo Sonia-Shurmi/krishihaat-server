@@ -1,4 +1,4 @@
-import { Types } from "mongoose";
+﻿import { Types } from "mongoose";
 import { BatchModel } from "./batch.model.js";
 import { CropModel } from "../crop/crop.model.js";
 import { OrderModel } from "../order/order.model.js";
@@ -199,6 +199,16 @@ export const listMyBatches = async (operator: CurrentUser) => {
   return BatchModel.find({ operatorEmail: operator.email.toLowerCase() }).sort({ createdAt: -1 }).lean();
 };
 
+export const listAllBatchesForAdmin = async (query: Record<string, unknown>) => {
+  const filter: Record<string, unknown> = {};
+  if (typeof query.status === "string" && query.status.trim()) {
+    const errors: FieldErrors = {};
+    filter.status = requireEnum(query.status, "status", BATCH_STATUSES, errors);
+    assertValid(errors);
+  }
+  return BatchModel.find(filter).sort({ createdAt: -1 }).lean();
+};
+
 export const updateBatch = async (id: string, body: unknown, operator: CurrentUser) => {
   const batch = await getOwnedBatch(id, operator);
   if (batch.status !== "open") throw badRequest("Only open batches can be edited");
@@ -209,7 +219,6 @@ export const updateBatch = async (id: string, body: unknown, operator: CurrentUs
     $or: [{ paymentStatus: "paid" }, { status: { $in: ["pending", "confirmed", "dispatched", "delivered"] } }],
   });
 
-  // If crop changes, validate active crop and copy display fields.
   if (payload.cropId) {
     const crop = await CropModel.findById(String(payload.cropId)).lean();
     if (!crop) throw notFound("Crop not found");
@@ -238,7 +247,6 @@ export const updateBatch = async (id: string, body: unknown, operator: CurrentUs
   if (nextMinOrderKg > nextTotalKg) {
     throw badRequest("minOrderKg cannot be greater than totalKg");
   }
-  // Guard against risky edits after orders exist (except safe price/description-like changes already applied).
   if (committedOrders > 0 && payload.totalKg !== undefined && nextTotalKg !== batch.totalKg && nextTotalKg < batch.totalKg) {
     // reduction already bounded by soldKg; no extra action
   }
@@ -271,18 +279,11 @@ export const updateBatchStatus = async (id: string, body: unknown, operator: Cur
   batch.status = next;
   await batch.save();
 
-  // Keep related orders consistent with batch workflow.
   if (next === "dispatched") {
-    await OrderModel.updateMany(
-      { batchId: batch._id, status: "confirmed" },
-      { $set: { status: "dispatched" } },
-    );
+    await OrderModel.updateMany({ batchId: batch._id, status: "confirmed" }, { $set: { status: "dispatched" } });
   }
   if (next === "delivered") {
-    await OrderModel.updateMany(
-      { batchId: batch._id, status: "dispatched" },
-      { $set: { status: "delivered" } },
-    );
+    await OrderModel.updateMany({ batchId: batch._id, status: "dispatched" }, { $set: { status: "delivered" } });
   }
   if (next === "cancelled") {
     await OrderModel.updateMany(

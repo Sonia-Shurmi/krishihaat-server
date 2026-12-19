@@ -53,3 +53,13 @@ export const getMyPayments = asyncHandler(async (req, res) => {
   const payments = await paymentService.getMyPayments(req.currentUser);
   sendSuccess(res, payments);
 });
+
+export const getAdminPayments = asyncHandler(async (req, res) => {
+  const payments = await paymentService.listPaymentsForAdmin(req.query as Record<string, unknown>);
+  sendSuccess(res, payments);
+});
+
+export const getAdminTransactionsSummary = asyncHandler(async (_req, res) => {
+  const summary = await paymentService.getAdminTransactionsSummary();
+  sendSuccess(res, summary);
+});

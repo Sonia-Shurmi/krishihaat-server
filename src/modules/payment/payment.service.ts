@@ -477,3 +477,27 @@ export const handleStripeWebhookEvent = async (event: any) => {
 export const getMyPayments = async (buyer: CurrentUser) => {
   return PaymentModel.find({ buyerEmail: buyer.email.toLowerCase() }).sort({ createdAt: -1 }).lean();
 };
+
+
+export const listPaymentsForAdmin = async (query: Record<string, unknown>) => {
+  const filter: Record<string, unknown> = {};
+  if (typeof query.status === "string" && query.status.trim()) {
+    const status = query.status.trim().toUpperCase();
+    if (!["VALID", "FAILED", "CANCELLED"].includes(status)) {
+      throw badRequest("Invalid payment status filter");
+    }
+    filter.status = status;
+  }
+  return PaymentModel.find(filter).sort({ createdAt: -1 }).lean();
+};
+
+export const getAdminTransactionsSummary = async () => {
+  const [agg] = await PaymentModel.aggregate([
+    { $match: { status: "VALID" } },
+    { $group: { _id: null, totalRevenue: { $sum: "$amount" }, totalTransactions: { $sum: 1 } } },
+  ]);
+  return {
+    totalValidRevenue: agg?.totalRevenue ?? 0,
+    validTransactions: agg?.totalTransactions ?? 0,
+  };
+};

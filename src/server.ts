@@ -9,6 +9,8 @@ import { cropRoutes } from "./modules/crop/crop.routes.js";
 import { batchRoutes } from "./modules/batch/batch.routes.js";
 import { orderRoutes } from "./modules/order/order.routes.js";
 import { paymentRoutes } from "./modules/payment/payment.routes.js";
+import { userRoutes } from "./modules/user/user.routes.js";
+import { aiRoutes } from "./modules/ai/ai.routes.js";
 import { errorHandler } from "./shared/middlewares/errorHandler.js";
 import { notFoundHandler } from "./shared/middlewares/validateRequest.js";
 
@@ -65,6 +67,8 @@ app.use("/api/crops", cropRoutes);
 app.use("/api/batches", batchRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/payments", paymentRoutes);
+app.use("/api/users", userRoutes);
+app.use("/api/ai", aiRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

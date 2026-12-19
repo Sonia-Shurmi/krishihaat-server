@@ -56,3 +56,8 @@ export const getBatchOrders = asyncHandler(async (req, res) => {
   const data = await batchService.getBatchOrdersForOperator(parseId(req.params.id), req.currentUser);
   sendSuccess(res, data);
 });
+
+export const getAdminBatches = asyncHandler(async (req, res) => {
+  const batches = await batchService.listAllBatchesForAdmin(req.query as Record<string, unknown>);
+  sendSuccess(res, batches);
+});
