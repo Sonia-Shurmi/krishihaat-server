@@ -39,6 +39,11 @@ const readBoolean = (name: string, defaultValue: boolean): boolean => {
   throw new Error(`${name} must be either true or false`);
 };
 
+const readOptional = (name: string): string | undefined => {
+  const value = process.env[name]?.trim();
+  return value ? value : undefined;
+};
+
 export const env = Object.freeze({
   PORT: readPort(),
   MONGODB_URI: readRequired("MONGODB_URI"),
@@ -49,4 +54,8 @@ export const env = Object.freeze({
   CLIENT_ORIGIN: readRequired("CLIENT_ORIGIN"),
   GOOGLE_CLIENT_ID: readRequired("GOOGLE_CLIENT_ID"),
   GOOGLE_CLIENT_SECRET: readRequired("GOOGLE_CLIENT_SECRET"),
+  SERVER_PUBLIC_URL: readOptional("SERVER_PUBLIC_URL"),
+  SSLCOMMERZ_STORE_ID: readOptional("SSLCOMMERZ_STORE_ID"),
+  SSLCOMMERZ_STORE_PASSWORD: readOptional("SSLCOMMERZ_STORE_PASSWORD"),
+  SSLCOMMERZ_IS_SANDBOX: readBoolean("SSLCOMMERZ_IS_SANDBOX", true),
 });

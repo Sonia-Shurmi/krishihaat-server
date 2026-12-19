@@ -7,6 +7,8 @@ import { auth } from "./lib/auth.js";
 import { protectedTestRoutes } from "./routes/protected-test.routes.js";
 import { cropRoutes } from "./modules/crop/crop.routes.js";
 import { batchRoutes } from "./modules/batch/batch.routes.js";
+import { orderRoutes } from "./modules/order/order.routes.js";
+import { paymentRoutes } from "./modules/payment/payment.routes.js";
 import { errorHandler } from "./shared/middlewares/errorHandler.js";
 import { notFoundHandler } from "./shared/middlewares/validateRequest.js";
 
@@ -33,6 +35,7 @@ app.use(
 app.all("/api/auth/{*any}", toNodeHandler(auth));
 
 app.use(express.json());
+app.use(express.urlencoded({ extended: false }));
 
 app.get("/", (_req: Request, res: Response) => {
   res.status(200).json({
@@ -46,6 +49,8 @@ app.use("/api/test", protectedTestRoutes);
 
 app.use("/api/crops", cropRoutes);
 app.use("/api/batches", batchRoutes);
+app.use("/api/orders", orderRoutes);
+app.use("/api/payments", paymentRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
