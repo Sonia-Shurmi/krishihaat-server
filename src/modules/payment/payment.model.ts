@@ -1,13 +1,15 @@
 import { Schema, type HydratedDocument, type InferSchemaType } from "mongoose";
 import { mongooseConnection } from "../../config/database.js";
-import { PAYMENT_RECORD_STATUSES } from "../../shared/types/index.js";
+import { PAYMENT_PROVIDERS, PAYMENT_RECORD_STATUSES } from "../../shared/types/index.js";
 
 const paymentSchema = new Schema(
   {
     orderId: { type: Schema.Types.ObjectId, ref: "Order", required: true },
     batchId: { type: Schema.Types.ObjectId, ref: "Batch", required: true },
+    provider: { type: String, required: true, enum: PAYMENT_PROVIDERS, default: "sslcommerz" },
     tranId: { type: String, required: true, trim: true },
-    valId: { type: String, trim: true, default: "" },
+    valId: { type: String, trim: true, default: "" }, // SSLCommerz val_id / gateway validation ref
+    gatewayRef: { type: String, trim: true, default: "" }, // Stripe session/payment intent id
     amount: { type: Number, required: true, min: 0 },
     currency: { type: String, required: true, default: "BDT" },
     status: { type: String, required: true, enum: PAYMENT_RECORD_STATUSES },

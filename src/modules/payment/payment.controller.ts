@@ -2,6 +2,7 @@ import { asyncHandler } from "../../shared/middlewares/validateRequest.js";
 import { unauthorized } from "../../shared/utils/AppError.js";
 import { sendSuccess } from "../../shared/utils/response.js";
 import * as paymentService from "./payment.service.js";
+import { verifyStripeWebhook } from "./stripe.js";
 
 export const initiatePayment = asyncHandler(async (req, res) => {
   if (!req.currentUser) throw unauthorized();
@@ -27,6 +28,24 @@ export const sslCancel = asyncHandler(async (req, res) => {
 export const sslIpn = asyncHandler(async (req, res) => {
   const result = await paymentService.handleSslIpn(req.body);
   sendSuccess(res, result, "IPN received");
+});
+
+export const stripeSuccess = asyncHandler(async (req, res) => {
+  const redirectUrl = await paymentService.handleStripeSuccess(String(req.query.session_id || ""));
+  res.redirect(302, redirectUrl);
+});
+
+export const stripeCancel = asyncHandler(async (req, res) => {
+  const redirectUrl = await paymentService.handleStripeCancel(req.query as Record<string, unknown>);
+  res.redirect(302, redirectUrl);
+});
+
+export const stripeWebhook = asyncHandler(async (req, res) => {
+  const signature = req.headers["stripe-signature"];
+  const rawBody = req.body as Buffer;
+  const event = verifyStripeWebhook(rawBody, typeof signature === "string" ? signature : undefined);
+  const result = await paymentService.handleStripeWebhookEvent(event);
+  sendSuccess(res, result, "Webhook received");
 });
 
 export const getMyPayments = asyncHandler(async (req, res) => {

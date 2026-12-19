@@ -6,10 +6,13 @@ import { badRequest, forbidden, notFound } from "../../shared/utils/AppError.js"
 import { assertValid, requireObjectIdString, requireString, type FieldErrors } from "../../shared/utils/validate.js";
 import type { CurrentUser } from "../../types/express.js";
 import { buildCallbackUrls, initSslPayment, validateSslPayment } from "./sslcommerz.js";
+import { createStripeCheckoutSession, retrieveStripeCheckoutSession } from "./stripe.js";
 
 type PaymentRecordStatus = "VALID" | "FAILED" | "CANCELLED";
+type PaymentProvider = "sslcommerz" | "stripe";
 
 const getClientBase = () => env.CLIENT_ORIGIN.replace(/\/$/, "");
+const getServerBase = () => (env.SERVER_PUBLIC_URL || env.BETTER_AUTH_URL).replace(/\/$/, "");
 
 const redirectToClient = (status: "success" | "fail" | "cancel", params: Record<string, string>) => {
   const url = new URL(`${getClientBase()}/payment/${status}`);
@@ -30,17 +33,19 @@ const ensureBuyerOwnsOrder = async (orderId: string, buyer: CurrentUser) => {
 };
 
 const createPaymentRecordOnce = async (data: {
-  orderId: any; batchId: any; tranId: string; valId?: string; amount: number;
-  status: PaymentRecordStatus; cardType?: string; buyerEmail: string; operatorEmail: string; cropName: string;
+  orderId: any; batchId: any; provider: PaymentProvider; tranId: string; valId?: string; gatewayRef?: string;
+  amount: number; currency?: string; status: PaymentRecordStatus; cardType?: string; buyerEmail: string; operatorEmail: string; cropName: string;
 }) => {
   try {
     await PaymentModel.create({
       orderId: data.orderId,
       batchId: data.batchId,
+      provider: data.provider,
       tranId: data.tranId,
       valId: data.valId ?? "",
+      gatewayRef: data.gatewayRef ?? "",
       amount: data.amount,
-      currency: "BDT",
+      currency: data.currency ?? "BDT",
       status: data.status,
       cardType: data.cardType ?? "",
       buyerEmail: data.buyerEmail.toLowerCase(),
@@ -71,7 +76,9 @@ const markOrderCancelled = async (orderId: any, tranId: string) => {
 
 const applyValidPayment = async (params: {
   tranId: string;
-  valId: string;
+  provider: PaymentProvider;
+  valId?: string;
+  gatewayRef?: string;
   amountFromGateway: number;
   currency?: string;
   cardType?: string;
@@ -83,18 +90,15 @@ const applyValidPayment = async (params: {
   if (order.paymentStatus === "paid" && order.status === "confirmed") {
     return { kind: "already_paid" as const, order };
   }
-  if (order.paymentStatus === "refund_pending" || order.status === "cancelled") {
-    return { kind: "already_final" as const, order };
-  }
-  if (order.status === "failed") {
+  if (order.paymentStatus === "refund_pending" || order.status === "cancelled" || order.status === "failed") {
     return { kind: "already_final" as const, order };
   }
 
-  // Amount and currency must match the server-created order.
-  if (params.currency && params.currency !== "BDT") {
+  const expectedCurrency = "BDT";
+  if (params.currency && params.currency.toUpperCase() !== expectedCurrency) {
     await createPaymentRecordOnce({
-      orderId: order._id, batchId: order.batchId, tranId: order.tranId, valId: params.valId,
-      amount: params.amountFromGateway, status: "FAILED", cardType: params.cardType,
+      orderId: order._id, batchId: order.batchId, provider: params.provider, tranId: order.tranId, valId: params.valId,
+      gatewayRef: params.gatewayRef, amount: params.amountFromGateway, currency: params.currency, status: "FAILED", cardType: params.cardType,
       buyerEmail: order.buyerEmail, operatorEmail: order.operatorEmail, cropName: order.cropName,
     });
     await markOrderFailed(order._id, order.tranId);
@@ -103,21 +107,24 @@ const applyValidPayment = async (params: {
 
   if (Number(params.amountFromGateway.toFixed(2)) !== Number(order.totalAmount.toFixed(2))) {
     await createPaymentRecordOnce({
-      orderId: order._id, batchId: order.batchId, tranId: order.tranId, valId: params.valId,
-      amount: params.amountFromGateway, status: "FAILED", cardType: params.cardType,
+      orderId: order._id, batchId: order.batchId, provider: params.provider, tranId: order.tranId, valId: params.valId,
+      gatewayRef: params.gatewayRef, amount: params.amountFromGateway, currency: params.currency, status: "FAILED", cardType: params.cardType,
       buyerEmail: order.buyerEmail, operatorEmail: order.operatorEmail, cropName: order.cropName,
     });
     await markOrderFailed(order._id, order.tranId);
     return { kind: "invalid" as const, order, reason: "Amount mismatch" };
   }
 
-  // Record VALID payment first (idempotent by tranId+status). If duplicate, treat as already handled.
+  // Record VALID payment first (idempotent by tranId+status).
   const inserted = await createPaymentRecordOnce({
     orderId: order._id,
     batchId: order.batchId,
+    provider: params.provider,
     tranId: order.tranId,
     valId: params.valId,
+    gatewayRef: params.gatewayRef,
     amount: order.totalAmount,
+    currency: "BDT",
     status: "VALID",
     cardType: params.cardType,
     buyerEmail: order.buyerEmail,
@@ -150,7 +157,6 @@ const applyValidPayment = async (params: {
     { new: true },
   );
 
-  // If another callback already confirmed, keep idempotent result.
   if (!confirmed) {
     const fresh = await OrderModel.findById(order._id).lean();
     return { kind: "already_paid" as const, order: fresh ?? order };
@@ -159,21 +165,24 @@ const applyValidPayment = async (params: {
   return { kind: "confirmed" as const, order: confirmed };
 };
 
-export const initiatePayment = async (body: unknown, buyer: CurrentUser) => {
-  const data = (body ?? {}) as Record<string, unknown>;
-  const order = await ensureBuyerOwnsOrder(String(data.orderId ?? ""), buyer);
-
+const getPayableOrder = async (orderId: string, buyer: CurrentUser) => {
+  const order = await ensureBuyerOwnsOrder(orderId, buyer);
   if (order.paymentStatus === "paid" || order.status === "confirmed") {
     throw badRequest("This order is already paid");
   }
   if (order.status !== "pending" || order.paymentStatus !== "unpaid") {
     throw badRequest("Only pending unpaid orders can be paid");
   }
-
   const batch = await BatchModel.findById(order.batchId).lean();
   if (!batch) throw notFound("Batch not found");
   if (batch.status !== "open") throw badRequest("This batch is no longer open for payment");
   if (batch.availableKg < order.quantityKg) throw badRequest("Insufficient stock available for this order");
+  return order;
+};
+
+export const initiateSslcommerzPayment = async (body: unknown, buyer: CurrentUser) => {
+  const data = (body ?? {}) as Record<string, unknown>;
+  const order = await getPayableOrder(String(data.orderId ?? ""), buyer);
 
   const urls = buildCallbackUrls(order.tranId);
   const init = await initSslPayment({
@@ -191,9 +200,47 @@ export const initiatePayment = async (body: unknown, buyer: CurrentUser) => {
   });
 
   return {
+    provider: "sslcommerz" as const,
     orderId: String(order._id),
     tranId: order.tranId,
     gatewayUrl: init.gatewayUrl,
+  };
+};
+
+export const initiatePayment = async (body: unknown, buyer: CurrentUser) => {
+  const data = (body ?? {}) as Record<string, unknown>;
+  const provider = (typeof data.provider === "string" ? data.provider.toLowerCase() : "sslcommerz");
+  if (provider === "stripe") return initiateStripePayment(body, buyer);
+  if (provider === "sslcommerz") return initiateSslcommerzPayment(body, buyer);
+  throw badRequest("provider must be either 'stripe' or 'sslcommerz'");
+};
+
+export const initiateStripePayment = async (body: unknown, buyer: CurrentUser) => {
+  const data = (body ?? {}) as Record<string, unknown>;
+  const order = await getPayableOrder(String(data.orderId ?? ""), buyer);
+
+  const serverBase = getServerBase();
+  const successUrl = `${serverBase}/api/payments/stripe/success?session_id={CHECKOUT_SESSION_ID}`;
+  const cancelUrl = `${serverBase}/api/payments/stripe/cancel?orderId=${encodeURIComponent(String(order._id))}&tranId=${encodeURIComponent(order.tranId)}`;
+
+  const session = await createStripeCheckoutSession({
+    orderId: String(order._id),
+    tranId: order.tranId,
+    amount: order.totalAmount,
+    currency: "bdt",
+    productName: order.batchTitle,
+    buyerEmail: order.buyerEmail,
+    successUrl,
+    cancelUrl,
+  });
+
+  // Record a pending/init attempt is not required; final VALID/FAILED/CANCELLED records are created on verification/webhook.
+  return {
+    provider: "stripe" as const,
+    orderId: String(order._id),
+    tranId: order.tranId,
+    gatewayUrl: session.url,
+    sessionId: session.sessionId,
   };
 };
 
@@ -211,37 +258,34 @@ const extractCallback = (body: unknown) => {
 export const handleSslSuccess = async (tranIdParam: string, body: unknown) => {
   const cb = extractCallback(body);
   const tranId = tranIdParam || cb.tranId;
-  if (!tranId) return redirectToClient("fail", { reason: "missing_tran_id" });
+  if (!tranId) return redirectToClient("fail", { reason: "missing_tran_id", provider: "sslcommerz" });
 
   const order = await OrderModel.findOne({ tranId }).lean();
-  if (!order) return redirectToClient("fail", { reason: "order_not_found", tranId });
-
+  if (!order) return redirectToClient("fail", { reason: "order_not_found", tranId, provider: "sslcommerz" });
   if (!cb.valId) {
-    return redirectToClient("fail", { reason: "missing_validation_id", tranId, orderId: String(order._id) });
+    return redirectToClient("fail", { reason: "missing_validation_id", tranId, orderId: String(order._id), provider: "sslcommerz" });
   }
 
-  // Always validate with SSLCommerz validation API before confirming.
   const validation = await validateSslPayment(cb.valId);
   const validStatus = (validation.status || "").toUpperCase();
   const isValid = validStatus === "VALID" || validStatus === "VALIDATED";
-
   const amount = Number(validation.amount ?? cb.amount);
   const currency = validation.currency ?? cb.currency;
   const valTranId = validation.tran_id ?? tranId;
 
   if (!isValid || valTranId !== tranId || !Number.isFinite(amount)) {
     await createPaymentRecordOnce({
-      orderId: order._id, batchId: order.batchId, tranId, valId: cb.valId,
+      orderId: order._id, batchId: order.batchId, provider: "sslcommerz", tranId, valId: cb.valId,
       amount: Number.isFinite(amount) ? amount : order.totalAmount, status: "FAILED",
-      cardType: validation.card_type ?? cb.cardType,
-      buyerEmail: order.buyerEmail, operatorEmail: order.operatorEmail, cropName: order.cropName,
+      cardType: validation.card_type ?? cb.cardType, buyerEmail: order.buyerEmail, operatorEmail: order.operatorEmail, cropName: order.cropName,
     });
     await markOrderFailed(order._id, tranId);
-    return redirectToClient("fail", { reason: "validation_failed", tranId, orderId: String(order._id) });
+    return redirectToClient("fail", { reason: "validation_failed", tranId, orderId: String(order._id), provider: "sslcommerz" });
   }
 
   const result = await applyValidPayment({
     tranId,
+    provider: "sslcommerz",
     valId: cb.valId,
     amountFromGateway: amount,
     currency,
@@ -249,12 +293,12 @@ export const handleSslSuccess = async (tranIdParam: string, body: unknown) => {
   });
 
   if (result.kind === "confirmed" || result.kind === "already_paid") {
-    return redirectToClient("success", { tranId, orderId: String(order._id) });
+    return redirectToClient("success", { tranId, orderId: String(order._id), provider: "sslcommerz" });
   }
   if (result.kind === "stock_unavailable") {
-    return redirectToClient("fail", { reason: "stock_unavailable_refund_pending", tranId, orderId: String(order._id) });
+    return redirectToClient("fail", { reason: "stock_unavailable_refund_pending", tranId, orderId: String(order._id), provider: "sslcommerz" });
   }
-  return redirectToClient("fail", { reason: "payment_not_confirmed", tranId, orderId: String(order._id) });
+  return redirectToClient("fail", { reason: "payment_not_confirmed", tranId, orderId: String(order._id), provider: "sslcommerz" });
 };
 
 export const handleSslFail = async (tranIdParam: string, body: unknown) => {
@@ -263,14 +307,14 @@ export const handleSslFail = async (tranIdParam: string, body: unknown) => {
   const order = tranId ? await OrderModel.findOne({ tranId }).lean() : null;
   if (order) {
     await createPaymentRecordOnce({
-      orderId: order._id, batchId: order.batchId, tranId: order.tranId, valId: cb.valId,
+      orderId: order._id, batchId: order.batchId, provider: "sslcommerz", tranId: order.tranId, valId: cb.valId,
       amount: Number.isFinite(cb.amount) ? cb.amount : order.totalAmount, status: "FAILED", cardType: cb.cardType,
       buyerEmail: order.buyerEmail, operatorEmail: order.operatorEmail, cropName: order.cropName,
     });
     await markOrderFailed(order._id, order.tranId);
-    return redirectToClient("fail", { reason: "payment_failed", tranId: order.tranId, orderId: String(order._id) });
+    return redirectToClient("fail", { reason: "payment_failed", tranId: order.tranId, orderId: String(order._id), provider: "sslcommerz" });
   }
-  return redirectToClient("fail", { reason: "payment_failed", tranId });
+  return redirectToClient("fail", { reason: "payment_failed", tranId, provider: "sslcommerz" });
 };
 
 export const handleSslCancel = async (tranIdParam: string, body: unknown) => {
@@ -279,14 +323,14 @@ export const handleSslCancel = async (tranIdParam: string, body: unknown) => {
   const order = tranId ? await OrderModel.findOne({ tranId }).lean() : null;
   if (order) {
     await createPaymentRecordOnce({
-      orderId: order._id, batchId: order.batchId, tranId: order.tranId, valId: cb.valId,
+      orderId: order._id, batchId: order.batchId, provider: "sslcommerz", tranId: order.tranId, valId: cb.valId,
       amount: Number.isFinite(cb.amount) ? cb.amount : order.totalAmount, status: "CANCELLED", cardType: cb.cardType,
       buyerEmail: order.buyerEmail, operatorEmail: order.operatorEmail, cropName: order.cropName,
     });
     await markOrderCancelled(order._id, order.tranId);
-    return redirectToClient("cancel", { reason: "payment_cancelled", tranId: order.tranId, orderId: String(order._id) });
+    return redirectToClient("cancel", { reason: "payment_cancelled", tranId: order.tranId, orderId: String(order._id), provider: "sslcommerz" });
   }
-  return redirectToClient("cancel", { reason: "payment_cancelled", tranId });
+  return redirectToClient("cancel", { reason: "payment_cancelled", tranId, provider: "sslcommerz" });
 };
 
 export const handleSslIpn = async (body: unknown) => {
@@ -306,24 +350,128 @@ export const handleSslIpn = async (body: unknown) => {
     const order = await OrderModel.findOne({ tranId }).lean();
     if (order) {
       await createPaymentRecordOnce({
-        orderId: order._id, batchId: order.batchId, tranId: order.tranId, valId: valId!,
+        orderId: order._id, batchId: order.batchId, provider: "sslcommerz", tranId: order.tranId, valId: valId!,
         amount: Number.isFinite(amount) ? amount : order.totalAmount, status: "FAILED", cardType: validation.card_type ?? cb.cardType,
         buyerEmail: order.buyerEmail, operatorEmail: order.operatorEmail, cropName: order.cropName,
       });
       await markOrderFailed(order._id, order.tranId);
     }
-    return { received: true, confirmed: false };
+    return { received: true, confirmed: false, provider: "sslcommerz" as const };
   }
 
   const result = await applyValidPayment({
     tranId: tranId!,
+    provider: "sslcommerz",
     valId: valId!,
     amountFromGateway: amount,
     currency: validation.currency ?? cb.currency,
     cardType: validation.card_type ?? cb.cardType,
   });
 
-  return { received: true, confirmed: result.kind === "confirmed" || result.kind === "already_paid" };
+  return { received: true, confirmed: result.kind === "confirmed" || result.kind === "already_paid", provider: "sslcommerz" as const };
+};
+
+export const handleStripeSuccess = async (sessionId: string) => {
+  if (!sessionId) return redirectToClient("fail", { reason: "missing_session_id", provider: "stripe" });
+
+  const session = await retrieveStripeCheckoutSession(sessionId);
+  const tranId = session?.metadata?.tranId || session?.payment_intent?.metadata?.tranId || "";
+  const orderId = session?.metadata?.orderId || session?.client_reference_id || "";
+  const order = tranId
+    ? await OrderModel.findOne({ tranId }).lean()
+    : (orderId ? await OrderModel.findById(orderId).lean() : null);
+
+  if (!order) return redirectToClient("fail", { reason: "order_not_found", provider: "stripe", sessionId });
+  if (session.payment_status !== "paid") {
+    return redirectToClient("fail", { reason: "payment_not_paid", provider: "stripe", tranId: order.tranId, orderId: String(order._id) });
+  }
+
+  const amount = Number(session.amount_total) / 100;
+  const currency = String(session.currency || "bdt").toUpperCase();
+  const paymentIntentId = typeof session.payment_intent === "string" ? session.payment_intent : (session.payment_intent?.id || "");
+
+  const result = await applyValidPayment({
+    tranId: order.tranId,
+    provider: "stripe",
+    gatewayRef: paymentIntentId || session.id,
+    amountFromGateway: amount,
+    currency,
+    cardType: "stripe",
+  });
+
+  if (result.kind === "confirmed" || result.kind === "already_paid") {
+    return redirectToClient("success", { tranId: order.tranId, orderId: String(order._id), provider: "stripe" });
+  }
+  if (result.kind === "stock_unavailable") {
+    return redirectToClient("fail", { reason: "stock_unavailable_refund_pending", tranId: order.tranId, orderId: String(order._id), provider: "stripe" });
+  }
+  return redirectToClient("fail", { reason: "payment_not_confirmed", tranId: order.tranId, orderId: String(order._id), provider: "stripe" });
+};
+
+export const handleStripeCancel = async (query: Record<string, unknown>) => {
+  const tranId = typeof query.tranId === "string" ? query.tranId : "";
+  const orderId = typeof query.orderId === "string" ? query.orderId : "";
+  const order = tranId
+    ? await OrderModel.findOne({ tranId }).lean()
+    : (orderId ? await OrderModel.findById(orderId).lean() : null);
+
+  if (order) {
+    await createPaymentRecordOnce({
+      orderId: order._id, batchId: order.batchId, provider: "stripe", tranId: order.tranId,
+      amount: order.totalAmount, status: "CANCELLED", cardType: "stripe",
+      buyerEmail: order.buyerEmail, operatorEmail: order.operatorEmail, cropName: order.cropName,
+    });
+    await markOrderCancelled(order._id, order.tranId);
+    return redirectToClient("cancel", { reason: "payment_cancelled", tranId: order.tranId, orderId: String(order._id), provider: "stripe" });
+  }
+  return redirectToClient("cancel", { reason: "payment_cancelled", provider: "stripe" });
+};
+
+export const handleStripeWebhookEvent = async (event: any) => {
+  const type = String(event?.type || "");
+  const obj = event?.data?.object;
+
+  if (type === "checkout.session.completed") {
+    const tranId = obj?.metadata?.tranId;
+    const orderId = obj?.metadata?.orderId || obj?.client_reference_id;
+    const order = tranId ? await OrderModel.findOne({ tranId }).lean() : (orderId ? await OrderModel.findById(orderId).lean() : null);
+    if (!order) return { received: true, ignored: true };
+
+    if (obj?.payment_status !== "paid") return { received: true, ignored: true };
+    const amount = Number(obj?.amount_total) / 100;
+    const currency = String(obj?.currency || "bdt").toUpperCase();
+    const gatewayRef = typeof obj?.payment_intent === "string" ? obj.payment_intent : String(obj?.id || "");
+
+    const result = await applyValidPayment({
+      tranId: order.tranId,
+      provider: "stripe",
+      gatewayRef,
+      amountFromGateway: amount,
+      currency,
+      cardType: "stripe",
+    });
+    return { received: true, confirmed: result.kind === "confirmed" || result.kind === "already_paid" };
+  }
+
+  if (type === "checkout.session.expired" || type === "checkout.session.async_payment_failed" || type === "payment_intent.payment_failed") {
+    const tranId = obj?.metadata?.tranId;
+    const orderId = obj?.metadata?.orderId;
+    const order = tranId ? await OrderModel.findOne({ tranId }).lean() : (orderId ? await OrderModel.findById(orderId).lean() : null);
+    if (order) {
+      const failed = type !== "checkout.session.expired";
+      await createPaymentRecordOnce({
+        orderId: order._id, batchId: order.batchId, provider: "stripe", tranId: order.tranId,
+        gatewayRef: typeof obj?.payment_intent === "string" ? obj.payment_intent : String(obj?.id || ""),
+        amount: order.totalAmount, status: failed ? "FAILED" : "CANCELLED", cardType: "stripe",
+        buyerEmail: order.buyerEmail, operatorEmail: order.operatorEmail, cropName: order.cropName,
+      });
+      if (failed) await markOrderFailed(order._id, order.tranId);
+      else await markOrderCancelled(order._id, order.tranId);
+    }
+    return { received: true, confirmed: false };
+  }
+
+  return { received: true, ignored: true };
 };
 
 export const getMyPayments = async (buyer: CurrentUser) => {

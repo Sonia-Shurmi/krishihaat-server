@@ -30,6 +30,9 @@ export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 export const PAYMENT_RECORD_STATUSES = ["VALID", "FAILED", "CANCELLED"] as const;
 export type PaymentRecordStatus = (typeof PAYMENT_RECORD_STATUSES)[number];
 
+export const PAYMENT_PROVIDERS = ["sslcommerz", "stripe"] as const;
+export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
+
 export interface ApiSuccess<T> {
   success: true;
   message?: string;

@@ -34,8 +34,22 @@ app.use(
 // Better Auth must receive the raw request stream, so mount it before express.json().
 app.all("/api/auth/{*any}", toNodeHandler(auth));
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: false }));
+// Stripe webhook signature verification needs the raw request body.
+// Skip JSON/urlencoded parsing for webhook path; route applies express.raw().
+app.use((req, res, next) => {
+  if (req.originalUrl.startsWith("/api/payments/stripe/webhook")) {
+    next();
+    return;
+  }
+  express.json()(req, res, next);
+});
+app.use((req, res, next) => {
+  if (req.originalUrl.startsWith("/api/payments/stripe/webhook")) {
+    next();
+    return;
+  }
+  express.urlencoded({ extended: false })(req, res, next);
+});
 
 app.get("/", (_req: Request, res: Response) => {
   res.status(200).json({
