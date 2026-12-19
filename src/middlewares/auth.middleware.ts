@@ -106,8 +106,22 @@ const requireRole = (
 
 export const verifyUser = requireRole(["user"]);
 
-export const verifyOperator = requireRole(["operator"], {
+/**
+ * Role-only operator check.
+ * Allows both verified and unverified operators so they can access
+ * read-only routes like dashboard/profile/verification status.
+ */
+export const verifyOperatorAccount = requireRole(["operator"]);
+
+/**
+ * Verified operator check.
+ * Required for protected mutations such as creating/editing/publishing batches.
+ */
+export const verifyVerifiedOperator = requireRole(["operator"], {
   requireVerifiedOperator: true,
 });
+
+// Backward-compatible alias used by existing Phase 2 test route.
+export const verifyOperator = verifyVerifiedOperator;
 
 export const verifyAdmin = requireRole(["admin"]);

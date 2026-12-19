@@ -1,0 +1,33 @@
+import { Schema, type HydratedDocument, type InferSchemaType } from "mongoose";
+import { mongooseConnection } from "../../config/database.js";
+import { PAYMENT_RECORD_STATUSES } from "../../shared/types/index.js";
+
+const paymentSchema = new Schema(
+  {
+    orderId: { type: Schema.Types.ObjectId, ref: "Order", required: true },
+    batchId: { type: Schema.Types.ObjectId, ref: "Batch", required: true },
+    tranId: { type: String, required: true, trim: true },
+    valId: { type: String, trim: true, default: "" },
+    amount: { type: Number, required: true, min: 0 },
+    currency: { type: String, required: true, default: "BDT" },
+    status: { type: String, required: true, enum: PAYMENT_RECORD_STATUSES },
+    cardType: { type: String, trim: true, default: "" },
+    buyerEmail: { type: String, required: true, trim: true, lowercase: true },
+    operatorEmail: { type: String, required: true, trim: true, lowercase: true },
+    cropName: { type: String, required: true, trim: true },
+  },
+  {
+    timestamps: { createdAt: true, updatedAt: false },
+    versionKey: false,
+  },
+);
+
+paymentSchema.index({ tranId: 1, status: 1 }, { unique: true });
+paymentSchema.index({ buyerEmail: 1, createdAt: -1 });
+paymentSchema.index({ operatorEmail: 1, createdAt: -1 });
+paymentSchema.index({ createdAt: -1 });
+
+export type Payment = InferSchemaType<typeof paymentSchema>;
+export type PaymentDocument = HydratedDocument<Payment>;
+
+export const PaymentModel = mongooseConnection.model("Payment", paymentSchema, "payments");
