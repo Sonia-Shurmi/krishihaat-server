@@ -1,0 +1,34 @@
+import mongoose from "mongoose";
+import { MongoClient } from "mongodb";
+import { env } from "./env.js";
+
+/**
+ * One MongoClient is shared by Better Auth and Mongoose.
+ * MongoClient is designed to be created once and reused for the process lifetime.
+ */
+export const mongoClient = new MongoClient(env.MONGODB_URI);
+export const mongoDb = mongoClient.db(env.MONGODB_DB);
+
+/**
+ * Mongoose models created on this connection write to the same database as
+ * Better Auth without opening a second connection pool.
+ */
+export const mongooseConnection = mongoose.createConnection();
+
+let connectionPromise: Promise<void> | null = null;
+
+export const connectDatabase = (): Promise<void> => {
+  if (!connectionPromise) {
+    connectionPromise = mongoClient.connect().then(() => {
+      mongooseConnection.setClient(mongoClient);
+      console.log("MongoDB client connected");
+    });
+  }
+
+  return connectionPromise;
+};
+
+export const closeDatabase = async (): Promise<void> => {
+  await mongooseConnection.close();
+  await mongoClient.close();
+};

@@ -1,0 +1,52 @@
+import "dotenv/config";
+
+const readRequired = (name: string): string => {
+  const value = process.env[name]?.trim();
+
+  if (!value) {
+    throw new Error(`Missing required environment variable: ${name}`);
+  }
+
+  return value;
+};
+
+const readPort = (): number => {
+  const value = process.env.PORT?.trim() ?? "5000";
+  const port = Number(value);
+
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    throw new Error("PORT must be a valid TCP port number");
+  }
+
+  return port;
+};
+
+const readBoolean = (name: string, defaultValue: boolean): boolean => {
+  const value = process.env[name]?.trim();
+
+  if (!value) {
+    return defaultValue;
+  }
+
+  if (value === "true") {
+    return true;
+  }
+
+  if (value === "false") {
+    return false;
+  }
+
+  throw new Error(`${name} must be either true or false`);
+};
+
+export const env = Object.freeze({
+  PORT: readPort(),
+  MONGODB_URI: readRequired("MONGODB_URI"),
+  MONGODB_DB: readRequired("MONGODB_DB"),
+  MONGODB_TRANSACTIONS: readBoolean("MONGODB_TRANSACTIONS", true),
+  BETTER_AUTH_SECRET: readRequired("BETTER_AUTH_SECRET"),
+  BETTER_AUTH_URL: readRequired("BETTER_AUTH_URL"),
+  CLIENT_ORIGIN: readRequired("CLIENT_ORIGIN"),
+  GOOGLE_CLIENT_ID: readRequired("GOOGLE_CLIENT_ID"),
+  GOOGLE_CLIENT_SECRET: readRequired("GOOGLE_CLIENT_SECRET"),
+});
