@@ -5,6 +5,10 @@ import { closeDatabase, connectDatabase } from "./config/database.js";
 import { env } from "./config/env.js";
 import { auth } from "./lib/auth.js";
 import { protectedTestRoutes } from "./routes/protected-test.routes.js";
+import { cropRoutes } from "./modules/crop/crop.routes.js";
+import { batchRoutes } from "./modules/batch/batch.routes.js";
+import { errorHandler } from "./shared/middlewares/errorHandler.js";
+import { notFoundHandler } from "./shared/middlewares/validateRequest.js";
 
 const app = express();
 
@@ -39,6 +43,12 @@ app.get("/", (_req: Request, res: Response) => {
 
 // Temporary Phase 2 verification routes.
 app.use("/api/test", protectedTestRoutes);
+
+app.use("/api/crops", cropRoutes);
+app.use("/api/batches", batchRoutes);
+
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 void connectDatabase().catch(() => {
   console.error("MongoDB connection failed. Check MONGODB_URI and database availability.");
