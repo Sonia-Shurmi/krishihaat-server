@@ -21,6 +21,12 @@ type SeedUser = {
 };
 
 const log = (msg: string) => console.log(`[seed] ${msg}`);
+const seedHarvestDate = (daysFromToday: number) => {
+  const date = new Date();
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCDate(date.getUTCDate() + daysFromToday);
+  return date;
+};
 
 const upsertAuthUser = async (seed: SeedUser) => {
   const email = seed.email.toLowerCase().trim();
@@ -72,7 +78,14 @@ const ensureCrop = async (crop: { name: string; category: any; image: string; se
 
 const ensureBatch = async (key: { title: string; operatorEmail: string }, data: any) => {
   const existing = await BatchModel.findOne({ title: key.title, operatorEmail: key.operatorEmail.toLowerCase() }).lean();
-  if (existing) { log(`batch exists: ${key.title}`); return existing; }
+  if (existing) {
+    if (existing.status === "open" && data.status === "open" && new Date(existing.harvestDate).getTime() < Date.now()) {
+      await BatchModel.updateOne({ _id: existing._id, status: "open" }, { $set: { harvestDate: data.harvestDate } });
+      return BatchModel.findById(existing._id).lean();
+    }
+    log(`batch exists: ${key.title}`);
+    return existing;
+  }
   log(`creating batch: ${key.title}`);
   return (await BatchModel.create(data)).toObject();
 };
@@ -109,6 +122,7 @@ const main = async () => {
 
   const op1 = await upsertAuthUser({ name: "Rahim Agro Cooperative", email: process.env.OPERATOR_SEED_EMAIL?.trim() || "operator@krishihaat.test", password: operatorPassword, role: "operator", isVerified: true, phone: "01711000001", district: "Rajshahi", address: "Paba, Rajshahi", farmName: "Rahim Agro Cooperative" });
   const op2 = await upsertAuthUser({ name: "Barisal Fresh Farm", email: process.env.OPERATOR2_SEED_EMAIL?.trim() || "operator2@krishihaat.test", password: operatorPassword, role: "operator", isVerified: true, phone: "01711000002", district: "Barishal", address: "Babuganj, Barishal", farmName: "Barisal Fresh Farm" });
+  const pendingOp = await upsertAuthUser({ name: "Pending Verification Farm", email: process.env.PENDING_OPERATOR_SEED_EMAIL?.trim() || "pending-operator@krishihaat.test", password: operatorPassword, role: "operator", isVerified: false, phone: "01711000003", district: "Dhaka", address: "Savar, Dhaka", farmName: "Pending Verification Farm" });
   const buyer = await upsertAuthUser({ name: "Karim Buyer", email: process.env.BUYER_SEED_EMAIL?.trim() || "buyer@krishihaat.test", password: buyerPassword, role: "user", isVerified: false, phone: "01811000001", district: "Dhaka", address: "Mirpur, Dhaka" });
 
   const cropsData = [
@@ -127,16 +141,16 @@ const main = async () => {
   const cropByName = new Map(crops.map((c: any) => [c.name, c]));
 
   const batchDefs = [
-    { key: "Rajshahi Himsagar Pre-Order", operator: op1, crop: "Mango (Himsagar)", title: "Rajshahi Himsagar Pre-Order", district: "Rajshahi", harvestDate: "2026-06-10", totalKg: 500, availableKg: 500, pricePerKg: 180, minOrderKg: 5, deliveryCharge: 120, status: "open" },
-    { key: "Winter Tomato Batch", operator: op1, crop: "Tomato", title: "Winter Tomato Batch", district: "Rajshahi", harvestDate: "2026-12-15", totalKg: 300, availableKg: 220, pricePerKg: 60, minOrderKg: 5, deliveryCharge: 80, status: "open" },
-    { key: "Boro Rice Reserve", operator: op1, crop: "BRRI Dhan 28", title: "Boro Rice Reserve", district: "Natore", harvestDate: "2026-05-20", totalKg: 1000, availableKg: 1000, pricePerKg: 55, minOrderKg: 20, deliveryCharge: 150, status: "open" },
-    { key: "Pond Rui Fish Harvest", operator: op2, crop: "Rui Fish", title: "Pond Rui Fish Harvest", district: "Barishal", harvestDate: "2026-04-30", totalKg: 200, availableKg: 80, pricePerKg: 350, minOrderKg: 2, deliveryCharge: 100, status: "open" },
-    { key: "Mustard Flower Honey", operator: op2, crop: "Natural Honey", title: "Mustard Flower Honey", district: "Jashore", harvestDate: "2026-03-25", totalKg: 100, availableKg: 40, pricePerKg: 900, minOrderKg: 1, deliveryCharge: 90, status: "open" },
-    { key: "Dry Chili Lot", operator: op1, crop: "Dry Red Chili", title: "Dry Chili Lot", district: "Bogura", harvestDate: "2026-04-10", totalKg: 150, availableKg: 0, pricePerKg: 420, minOrderKg: 2, deliveryCharge: 70, status: "open" },
-    { key: "Diamond Potato Stock", operator: op2, crop: "Potato (Diamond)", title: "Diamond Potato Stock", district: "Munshiganj", harvestDate: "2026-02-10", totalKg: 800, availableKg: 200, pricePerKg: 35, minOrderKg: 10, deliveryCharge: 120, status: "dispatched" },
-    { key: "Sweet Pineapple Batch", operator: op2, crop: "Pineapple", title: "Sweet Pineapple Batch", district: "Tangail", harvestDate: "2026-01-15", totalKg: 400, availableKg: 100, pricePerKg: 70, minOrderKg: 5, deliveryCharge: 100, status: "delivered" },
-    { key: "Early Tomato Batch", operator: op1, crop: "Tomato", title: "Early Tomato Batch", district: "Rajshahi", harvestDate: "2026-02-20", totalKg: 250, availableKg: 50, pricePerKg: 65, minOrderKg: 5, deliveryCharge: 80, status: "delivered" },
-    { key: "Premium Himsagar Lot B", operator: op1, crop: "Mango (Himsagar)", title: "Premium Himsagar Lot B", district: "Chapainawabganj", harvestDate: "2026-06-18", totalKg: 350, availableKg: 350, pricePerKg: 200, minOrderKg: 10, deliveryCharge: 130, status: "open" },
+    { key: "Rajshahi Himsagar Pre-Order", operator: op1, crop: "Mango (Himsagar)", title: "Rajshahi Himsagar Pre-Order", district: "Rajshahi", harvestOffset: 160, totalKg: 500, availableKg: 500, pricePerKg: 180, minOrderKg: 5, deliveryCharge: 120, status: "open" },
+    { key: "Winter Tomato Batch", operator: op1, crop: "Tomato", title: "Winter Tomato Batch", district: "Rajshahi", harvestOffset: 350, totalKg: 300, availableKg: 220, pricePerKg: 60, minOrderKg: 5, deliveryCharge: 80, status: "open" },
+    { key: "Boro Rice Reserve", operator: op1, crop: "BRRI Dhan 28", title: "Boro Rice Reserve", district: "Natore", harvestOffset: 120, totalKg: 1000, availableKg: 1000, pricePerKg: 55, minOrderKg: 20, deliveryCharge: 150, status: "open" },
+    { key: "Pond Rui Fish Harvest", operator: op2, crop: "Rui Fish", title: "Pond Rui Fish Harvest", district: "Barishal", harvestOffset: 95, totalKg: 200, availableKg: 80, pricePerKg: 350, minOrderKg: 2, deliveryCharge: 100, status: "open" },
+    { key: "Mustard Flower Honey", operator: op2, crop: "Natural Honey", title: "Mustard Flower Honey", district: "Jashore", harvestOffset: 40, totalKg: 100, availableKg: 40, pricePerKg: 900, minOrderKg: 1, deliveryCharge: 90, status: "open" },
+    { key: "Dry Chili Lot", operator: op1, crop: "Dry Red Chili", title: "Dry Chili Lot", district: "Bogura", harvestOffset: 30, totalKg: 150, availableKg: 0, pricePerKg: 420, minOrderKg: 2, deliveryCharge: 70, status: "open" },
+    { key: "Diamond Potato Stock", operator: op2, crop: "Potato (Diamond)", title: "Diamond Potato Stock", district: "Munshiganj", harvestOffset: -30, totalKg: 800, availableKg: 200, pricePerKg: 35, minOrderKg: 10, deliveryCharge: 120, status: "dispatched" },
+    { key: "Sweet Pineapple Batch", operator: op2, crop: "Pineapple", title: "Sweet Pineapple Batch", district: "Tangail", harvestOffset: -50, totalKg: 400, availableKg: 100, pricePerKg: 70, minOrderKg: 5, deliveryCharge: 100, status: "delivered" },
+    { key: "Early Tomato Batch", operator: op1, crop: "Tomato", title: "Early Tomato Batch", district: "Rajshahi", harvestOffset: -80, totalKg: 250, availableKg: 50, pricePerKg: 65, minOrderKg: 5, deliveryCharge: 80, status: "delivered" },
+    { key: "Premium Himsagar Lot B", operator: op1, crop: "Mango (Himsagar)", title: "Premium Himsagar Lot B", district: "Chapainawabganj", harvestOffset: 170, totalKg: 350, availableKg: 350, pricePerKg: 200, minOrderKg: 10, deliveryCharge: 130, status: "open" },
   ];
 
   const batches = [] as any[];
@@ -146,7 +160,7 @@ const main = async () => {
     batches.push(await ensureBatch({ title: def.key, operatorEmail: op.email }, {
       cropId: crop._id, cropName: crop.name, category: crop.category, title: def.title,
       description: `${def.title} from ${op.farmName}. Fresh harvest pre-order.`,
-      image: crop.image, district: def.district, harvestDate: new Date(def.harvestDate),
+      image: crop.image, district: def.district, harvestDate: seedHarvestDate(def.harvestOffset),
       totalKg: def.totalKg, availableKg: def.availableKg, pricePerKg: def.pricePerKg,
       minOrderKg: def.minOrderKg, deliveryCharge: def.deliveryCharge, status: def.status,
       operatorName: op.name, operatorEmail: String(op.email).toLowerCase(), farmName: op.farmName,
@@ -185,6 +199,7 @@ const main = async () => {
   log(`Admin: ${(admin as any).email}`);
   log(`Operator 1: ${(op1 as any).email}`);
   log(`Operator 2: ${(op2 as any).email}`);
+  log(`Pending operator: ${(pendingOp as any).email}`);
   log(`Buyer: ${(buyer as any).email}`);
 };
 
