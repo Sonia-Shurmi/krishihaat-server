@@ -5,6 +5,7 @@ import { OrderModel } from "../order/order.model.js";
 import { BANGLADESH_DISTRICTS, DEFAULT_LIMIT, DEFAULT_PAGE, MAX_LIMIT } from "../../shared/constants/index.js";
 import { BATCH_STATUSES, type BatchStatus } from "../../shared/types/index.js";
 import { badRequest, conflict, forbidden, notFound } from "../../shared/utils/AppError.js";
+import { isBeforeBangladeshToday } from "../../shared/utils/date.js";
 import {
   assertValid,
   optionalString,
@@ -52,11 +53,9 @@ const parseCreatePayload = (body: unknown) => {
   const deliveryCharge = requireNumber(data.deliveryCharge, "deliveryCharge", errors, { min: 0 });
 
   if (harvestDate) {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const harvestDay = new Date(harvestDate);
-    harvestDay.setHours(0, 0, 0, 0);
-    if (harvestDay < today) errors.harvestDate = ["harvestDate must be today or a future date"];
+    if (isBeforeBangladeshToday(harvestDate)) {
+      errors.harvestDate = ["harvestDate must be today or a future date"];
+    }
   }
 
   if (totalKg !== undefined && minOrderKg !== undefined && minOrderKg > totalKg) {
@@ -94,11 +93,9 @@ const parseUpdatePayload = (body: unknown) => {
   if ("harvestDate" in data) {
     const harvestDate = requireDate(data.harvestDate, "harvestDate", errors);
     if (harvestDate) {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const harvestDay = new Date(harvestDate);
-      harvestDay.setHours(0, 0, 0, 0);
-      if (harvestDay < today) errors.harvestDate = ["harvestDate must be today or a future date"];
+      if (isBeforeBangladeshToday(harvestDate)) {
+        errors.harvestDate = ["harvestDate must be today or a future date"];
+      }
       payload.harvestDate = harvestDate;
     }
   }

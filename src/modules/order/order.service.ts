@@ -5,6 +5,7 @@ import { PaymentModel } from "../payment/payment.model.js";
 import { UserModel } from "../../models/user.model.js";
 import { BANGLADESH_DISTRICTS } from "../../shared/constants/index.js";
 import { badRequest, forbidden, notFound } from "../../shared/utils/AppError.js";
+import { isBeforeBangladeshToday } from "../../shared/utils/date.js";
 import {
   assertValid,
   requireEnum,
@@ -47,7 +48,9 @@ export const createOrder = async (body: unknown, buyer: CurrentUser) => {
 
   if (!batch) throw notFound("Batch not found");
   if (batch.status !== "open") throw badRequest("Orders are allowed only for open batches");
-  if (new Date(batch.harvestDate).getTime() < Date.now()) throw badRequest("This batch harvest date has already passed");
+  if (isBeforeBangladeshToday(batch.harvestDate)) {
+    throw badRequest("This batch harvest date has already passed");
+  }
   if (payload.quantityKg < batch.minOrderKg) throw badRequest(`Minimum order is ${batch.minOrderKg} kg`);
   if (payload.quantityKg > batch.availableKg) throw badRequest("Requested quantity exceeds available stock");
 
