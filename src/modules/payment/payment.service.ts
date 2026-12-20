@@ -61,6 +61,8 @@ const createPaymentRecordOnce = async (data: {
 };
 
 const markOrderFailed = async (orderId: any, tranId: string) => {
+  const validPayment = await PaymentModel.exists({ tranId, status: "VALID" });
+  if (validPayment) return;
   await OrderModel.updateOne(
     { _id: orderId, tranId, status: "pending", paymentStatus: "unpaid" },
     { $set: { status: "failed", paymentStatus: "unpaid" } },
@@ -68,6 +70,8 @@ const markOrderFailed = async (orderId: any, tranId: string) => {
 };
 
 const markOrderCancelled = async (orderId: any, tranId: string) => {
+  const validPayment = await PaymentModel.exists({ tranId, status: "VALID" });
+  if (validPayment) return;
   await OrderModel.updateOne(
     { _id: orderId, tranId, status: "pending", paymentStatus: "unpaid" },
     { $set: { status: "cancelled", paymentStatus: "unpaid" } },
@@ -90,7 +94,7 @@ const applyValidPayment = async (params: {
   if (order.paymentStatus === "paid" && order.status === "confirmed") {
     return { kind: "already_paid" as const, order };
   }
-  if (order.paymentStatus === "refund_pending" || order.status === "cancelled" || order.status === "failed") {
+  if (order.paymentStatus === "refund_pending") {
     return { kind: "already_final" as const, order };
   }
 
@@ -137,13 +141,31 @@ const applyValidPayment = async (params: {
     if (currentOrder?.paymentStatus === "paid" && currentOrder.status === "confirmed") {
       return { kind: "already_paid" as const, order: currentOrder };
     }
-    if (currentOrder?.paymentStatus === "refund_pending" || currentOrder?.status === "cancelled") {
+    if (currentOrder?.paymentStatus === "refund_pending") {
       return { kind: "stock_unavailable" as const, order: currentOrder };
     }
-    if (currentOrder?.status === "failed") {
-      return { kind: "already_final" as const, order: currentOrder };
+    if (
+      currentOrder &&
+      (currentOrder.status === "failed" || currentOrder.status === "cancelled") &&
+      currentOrder.paymentStatus === "unpaid"
+    ) {
+      await OrderModel.updateOne(
+        { _id: currentOrder._id, tranId: currentOrder.tranId, status: { $in: ["failed", "cancelled"] }, paymentStatus: "unpaid" },
+        { $set: { status: "cancelled", paymentStatus: "refund_pending" } },
+      );
+      const reconciledOrder = await OrderModel.findById(currentOrder._id).lean();
+      return { kind: "stock_unavailable" as const, order: reconciledOrder ?? currentOrder };
     }
     return { kind: "processing" as const, order: currentOrder ?? order };
+  }
+
+  if (order.status === "failed" || order.status === "cancelled") {
+    await OrderModel.updateOne(
+      { _id: order._id, tranId: order.tranId, status: { $in: ["failed", "cancelled"] }, paymentStatus: "unpaid" },
+      { $set: { status: "cancelled", paymentStatus: "refund_pending" } },
+    );
+    const reconciledOrder = await OrderModel.findById(order._id).lean();
+    return { kind: "stock_unavailable" as const, order: reconciledOrder ?? order };
   }
 
   // Atomic inventory reservation (prevents overselling). Only pending/unpaid order can be confirmed.
