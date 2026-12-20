@@ -8,7 +8,8 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "seed": "tsx src/scripts/seed.ts"
+    "seed": "tsx src/scripts/seed.ts",
+    "provision:admin": "tsx src/scripts/provision-admin.ts"
   },
   "keywords": [],
   "author": "",
@@ -23,6 +24,7 @@
     "jose": "^6.3.1",
     "jsonwebtoken": "^9.0.3",
     "mongodb": "^7.9.1",
+    "mongodb-connection-string-url": "^7.0.2",
     "mongoose": "^9.13.6"
   },
   "devDependencies": {

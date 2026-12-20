@@ -105,6 +105,7 @@ const requireRole = (
 };
 
 export const verifyUser = requireRole(["user"]);
+export const verifyAuthenticatedUser = requireRole(["user", "operator", "admin"]);
 
 /**
  * Role-only operator check.

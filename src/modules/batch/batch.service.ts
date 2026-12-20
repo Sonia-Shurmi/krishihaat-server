@@ -2,6 +2,7 @@
 import { BatchModel } from "./batch.model.js";
 import { CropModel } from "../crop/crop.model.js";
 import { OrderModel } from "../order/order.model.js";
+import { sumRealPaidOrderRevenue } from "../order/seed-order-financials.js";
 import { BANGLADESH_DISTRICTS, DEFAULT_LIMIT, DEFAULT_PAGE, MAX_LIMIT } from "../../shared/constants/index.js";
 import { BATCH_STATUSES, type BatchStatus } from "../../shared/types/index.js";
 import { badRequest, conflict, forbidden, notFound } from "../../shared/utils/AppError.js";
@@ -147,7 +148,7 @@ export const createBatch = async (body: unknown, operator: CurrentUser) => {
 };
 
 export const listPublicBatches = async (query: Record<string, unknown>) => {
-  const { page, limit, skip } = parsePagination(query, { page: DEFAULT_PAGE, limit: DEFAULT_LIMIT, maxLimit: MAX_LIMIT });
+  const { page: requestedPage, limit } = parsePagination(query, { page: DEFAULT_PAGE, limit: DEFAULT_LIMIT, maxLimit: MAX_LIMIT });
   const filter: Record<string, unknown> = { status: "open" };
   const errors: FieldErrors = {};
 
@@ -163,6 +164,10 @@ export const listPublicBatches = async (query: Record<string, unknown>) => {
   if (query.district !== undefined && query.district !== "") {
     filter.district = requireEnum(query.district, "district", BANGLADESH_DISTRICTS, errors);
   }
+  if (query.availableOnly !== undefined && query.availableOnly !== "") {
+    const availableOnly = requireEnum(query.availableOnly, "availableOnly", ["true", "false"], errors);
+    if (availableOnly === "true") filter.availableKg = { $gt: 0 };
+  }
   assertValid(errors);
 
   const sortValue = typeof query.sort === "string" ? query.sort : "newest";
@@ -172,16 +177,16 @@ export const listPublicBatches = async (query: Record<string, unknown>) => {
     : sortValue === "harvest-soonest" ? { harvestDate: 1, createdAt: -1 }
     : { createdAt: -1 };
 
-  const [items, total] = await Promise.all([
-    BatchModel.find(filter).sort(sort).skip(skip).limit(limit).lean(),
-    BatchModel.countDocuments(filter),
-  ]);
+  const total = await BatchModel.countDocuments(filter);
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const page = Math.min(requestedPage, totalPages);
+  const items = await BatchModel.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).lean();
 
   return {
     items,
     total,
     page,
-    totalPages: Math.max(1, Math.ceil(total / limit)),
+    totalPages,
     limit,
   };
 };
@@ -314,9 +319,7 @@ export const getBatchOrdersForOperator = async (id: string, operator: CurrentUse
   const totalKgSold = orders
     .filter((o) => o.paymentStatus === "paid" && !["failed", "cancelled"].includes(o.status))
     .reduce((sum, o) => sum + o.quantityKg, 0);
-  const revenue = orders
-    .filter((o) => o.paymentStatus === "paid")
-    .reduce((sum, o) => sum + o.totalAmount, 0);
+  const revenue = sumRealPaidOrderRevenue(orders);
 
   return {
     batch,

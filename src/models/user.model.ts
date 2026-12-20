@@ -10,11 +10,16 @@ const userSchema = new Schema(
     email: { type: String, required: true },
     role: { type: String, default: "user" },
     isVerified: { type: Boolean, default: false },
+    verificationStatus: { type: String, enum: ["pending", "approved", "rejected"] },
+    seedKey: { type: String, trim: true, select: false },
+    provisioningAttemptId: { type: String, trim: true, select: false },
   },
   {
     strict: false,
     autoIndex: false,
   },
 );
+
+userSchema.index({ seedKey: 1 }, { unique: true, sparse: true, name: "user_seed_key_unique" });
 
 export const UserModel = mongooseConnection.model("AuthUser", userSchema, "users");

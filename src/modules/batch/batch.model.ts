@@ -21,6 +21,7 @@ const batchSchema = new Schema(
     operatorName: { type: String, required: true, trim: true },
     operatorEmail: { type: String, required: true, trim: true, lowercase: true },
     farmName: { type: String, required: true, trim: true },
+    seedKey: { type: String, trim: true, select: false },
   },
   {
     timestamps: { createdAt: true, updatedAt: false },
@@ -32,6 +33,7 @@ batchSchema.index({ status: 1, harvestDate: 1, createdAt: -1 });
 batchSchema.index({ operatorEmail: 1, createdAt: -1 });
 batchSchema.index({ cropId: 1 });
 batchSchema.index({ category: 1, district: 1, status: 1 });
+batchSchema.index({ seedKey: 1 }, { unique: true, sparse: true, name: "batch_seed_key_unique" });
 
 export type Batch = InferSchemaType<typeof batchSchema>;
 export type BatchDocument = HydratedDocument<Batch>;

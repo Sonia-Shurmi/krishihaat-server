@@ -1,10 +1,12 @@
 import { UserModel } from "../../models/user.model.js";
 import { BatchModel } from "../batch/batch.model.js";
 import { OrderModel } from "../order/order.model.js";
+import { realPaidOrdersFilterForBuyer } from "../order/seed-order-financials.js";
 import { PaymentModel } from "../payment/payment.model.js";
 import { badRequest, forbidden, notFound } from "../../shared/utils/AppError.js";
-import { assertValid, optionalString, requireBoolean, requireObjectIdString, requireString, type FieldErrors } from "../../shared/utils/validate.js";
+import { assertValid, optionalString, requireObjectIdString, requireString, type FieldErrors } from "../../shared/utils/validate.js";
 import type { CurrentUser } from "../../types/express.js";
+import { resolveOperatorVerificationUpdate } from "./operator-verification.js";
 
 const safeUser = (user: any) => ({
   id: String(user._id),
@@ -17,6 +19,16 @@ const safeUser = (user: any) => ({
   address: user.address ?? "",
   farmName: user.farmName ?? "",
   isVerified: user.isVerified === true,
+  ...(user.role === "operator"
+    ? {
+        verificationStatus:
+          user.isVerified === true
+            ? "approved"
+            : user.verificationStatus === "rejected"
+              ? "rejected"
+              : "pending",
+      }
+    : {}),
   createdAt: user.createdAt ?? null,
 });
 
@@ -82,17 +94,19 @@ export const listUsersForAdmin = async (query: Record<string, unknown>) => {
 export const setOperatorVerification = async (userId: string, body: unknown) => {
   const errors: FieldErrors = {};
   const id = requireObjectIdString(userId, "id", errors);
-  const data = (body ?? {}) as Record<string, unknown>;
-  const isVerified = requireBoolean(data.isVerified, "isVerified", errors);
   assertValid(errors);
+  const verificationUpdate = resolveOperatorVerificationUpdate(body);
+  if (!verificationUpdate) {
+    throw badRequest("Verification status must be pending, approved, or rejected");
+  }
 
   const user = await UserModel.findById(id).lean();
   if (!user) throw notFound("User not found");
-  if (user.role !== "operator") throw badRequest("Only operator accounts can be verified or unverified");
+  if (user.role !== "operator") throw badRequest("Only operator accounts can be reviewed");
 
   const updated = await UserModel.findByIdAndUpdate(
     id,
-    { $set: { isVerified } },
+    { $set: verificationUpdate },
     { new: true },
   ).lean();
   if (!updated) throw notFound("User not found");
@@ -103,10 +117,14 @@ export const getAdminOverview = async () => {
   const [totalUsers, totalOperators, pendingOperators, totalBatches, revenueAgg, batchStatusAgg, cropCategoryAgg] = await Promise.all([
     UserModel.countDocuments({}),
     UserModel.countDocuments({ role: "operator" }),
-    UserModel.countDocuments({ role: "operator", isVerified: { $ne: true } }),
+    UserModel.countDocuments({
+      role: "operator",
+      isVerified: { $ne: true },
+      verificationStatus: { $ne: "rejected" },
+    }),
     BatchModel.countDocuments({}),
     PaymentModel.aggregate([
-      { $match: { status: "VALID" } },
+      { $match: { status: "VALID", demoOnly: { $ne: true }, tranId: { $not: /^KH-SEED-/ } } },
       { $group: { _id: null, totalRevenue: { $sum: "$amount" }, totalTransactions: { $sum: 1 } } },
     ]),
     BatchModel.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
@@ -137,7 +155,7 @@ export const getOperatorOverview = async (operator: CurrentUser) => {
       { $group: { _id: null, totalKgSold: { $sum: "$quantityKg" } } },
     ]),
     PaymentModel.aggregate([
-      { $match: { operatorEmail: email, status: "VALID" } },
+      { $match: { operatorEmail: email, status: "VALID", demoOnly: { $ne: true }, tranId: { $not: /^KH-SEED-/ } } },
       { $group: { _id: null, totalRevenue: { $sum: "$amount" } } },
     ]),
   ]);
@@ -153,19 +171,23 @@ export const getOperatorOverview = async (operator: CurrentUser) => {
 
 export const getBuyerOverview = async (buyer: CurrentUser) => {
   const email = buyer.email.toLowerCase();
-  const [totalOrders, activeOrders, agg] = await Promise.all([
+  const [totalOrders, activeOrders, quantityAgg, spendingAgg] = await Promise.all([
     OrderModel.countDocuments({ buyerEmail: email }),
     OrderModel.countDocuments({ buyerEmail: email, status: { $in: ["confirmed", "dispatched"] } }),
     OrderModel.aggregate([
       { $match: { buyerEmail: email, paymentStatus: "paid" } },
-      { $group: { _id: null, totalKgPurchased: { $sum: "$quantityKg" }, totalSpent: { $sum: "$totalAmount" } } },
+      { $group: { _id: null, totalKgPurchased: { $sum: "$quantityKg" } } },
+    ]),
+    OrderModel.aggregate([
+      { $match: realPaidOrdersFilterForBuyer(email) },
+      { $group: { _id: null, totalSpent: { $sum: "$totalAmount" } } },
     ]),
   ]);
 
   return {
     totalOrders,
     activeOrders,
-    totalKgPurchased: agg[0]?.totalKgPurchased ?? 0,
-    totalSpent: agg[0]?.totalSpent ?? 0,
+    totalKgPurchased: quantityAgg[0]?.totalKgPurchased ?? 0,
+    totalSpent: spendingAgg[0]?.totalSpent ?? 0,
   };
 };

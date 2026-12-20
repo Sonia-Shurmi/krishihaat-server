@@ -26,6 +26,7 @@ const orderSchema = new Schema(
     status: { type: String, required: true, enum: ORDER_STATUSES, default: "pending" },
     paymentStatus: { type: String, required: true, enum: PAYMENT_STATUSES, default: "unpaid" },
     tranId: { type: String, required: true, unique: true, trim: true },
+    seedKey: { type: String, trim: true, select: false },
   },
   {
     timestamps: { createdAt: true, updatedAt: false },
@@ -36,6 +37,7 @@ const orderSchema = new Schema(
 orderSchema.index({ buyerEmail: 1, createdAt: -1 });
 orderSchema.index({ operatorEmail: 1, createdAt: -1 });
 orderSchema.index({ batchId: 1, createdAt: -1 });
+orderSchema.index({ seedKey: 1 }, { unique: true, sparse: true, name: "order_seed_key_unique" });
 
 export type Order = InferSchemaType<typeof orderSchema>;
 export type OrderDocument = HydratedDocument<Order>;

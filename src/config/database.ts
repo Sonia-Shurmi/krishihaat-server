@@ -1,12 +1,15 @@
 import mongoose from "mongoose";
 import { MongoClient } from "mongodb";
+import { ConnectionString } from "mongodb-connection-string-url";
 import { env } from "./env.js";
 
 /**
  * One MongoClient is shared by Better Auth and Mongoose.
  * MongoClient is designed to be created once and reused for the process lifetime.
  */
-export const mongoClient = new MongoClient(env.MONGODB_URI);
+const mongoConnectionString = new ConnectionString(env.MONGODB_URI);
+mongoConnectionString.pathname = `/${env.MONGODB_DB}`;
+export const mongoClient = new MongoClient(mongoConnectionString.toString());
 export const mongoDb = mongoClient.db(env.MONGODB_DB);
 
 /**

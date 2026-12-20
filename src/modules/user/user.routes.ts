@@ -1,12 +1,18 @@
 import { Router } from "express";
-import { verifyAdmin, verifyOperatorAccount, verifyToken, verifyUser } from "../../middlewares/auth.middleware.js";
+import {
+  verifyAdmin,
+  verifyAuthenticatedUser,
+  verifyOperatorAccount,
+  verifyToken,
+  verifyUser,
+} from "../../middlewares/auth.middleware.js";
 import * as userController from "./user.controller.js";
 
 export const userRoutes = Router();
 
 // Shared profile (any authenticated role)
-userRoutes.get("/me", verifyToken, userController.getMe);
-userRoutes.patch("/me", verifyToken, userController.updateMe);
+userRoutes.get("/me", verifyToken, verifyAuthenticatedUser, userController.getMe);
+userRoutes.patch("/me", verifyToken, verifyAuthenticatedUser, userController.updateMe);
 
 // Buyer dashboard overview
 userRoutes.get("/dashboard/buyer", verifyToken, verifyUser, userController.getBuyerOverview);

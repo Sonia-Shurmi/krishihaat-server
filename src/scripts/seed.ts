@@ -1,14 +1,40 @@
 import "dotenv/config";
-import { connectDatabase, closeDatabase } from "../config/database.js";
-import { env } from "../config/env.js";
-import { auth } from "../lib/auth.js";
-import { UserModel } from "../models/user.model.js";
-import { CropModel } from "../modules/crop/crop.model.js";
-import { BatchModel } from "../modules/batch/batch.model.js";
-import { OrderModel } from "../modules/order/order.model.js";
-import { PaymentModel } from "../modules/payment/payment.model.js";
+import {
+  SEED_BATCH_FIXTURES,
+  SEED_CROP_FIXTURES,
+  SEED_ORDER_FIXTURES,
+} from "./seed-fixtures.js";
+import { requireSeedCredentials } from "./seed-preflight.js";
+
+if (process.env.NODE_ENV !== "development") {
+  throw new Error(
+    'Seed blocked: NODE_ENV must be explicitly set to "development". The seed will not set this value automatically.',
+  );
+}
+
+if (process.env.SEED_TARGET !== "development") {
+  throw new Error(
+    'Seed blocked: SEED_TARGET must be explicitly set to "development" after independently confirming the database target.',
+  );
+}
+
+const { adminEmail, adminPassword, operatorPassword, buyerPassword } = requireSeedCredentials({
+  adminEmail: process.env.ADMIN_SEED_EMAIL,
+  adminPassword: process.env.ADMIN_SEED_PASSWORD,
+  operatorPassword: process.env.OPERATOR_SEED_PASSWORD,
+  buyerPassword: process.env.BUYER_SEED_PASSWORD,
+});
+
+const { connectDatabase, closeDatabase } = await import("../config/database.js");
+const { auth } = await import("../lib/auth.js");
+const { UserModel } = await import("../models/user.model.js");
+const { CropModel } = await import("../modules/crop/crop.model.js");
+const { BatchModel } = await import("../modules/batch/batch.model.js");
+const { OrderModel } = await import("../modules/order/order.model.js");
+const { PaymentModel } = await import("../modules/payment/payment.model.js");
 
 type SeedUser = {
+  seedKey: string;
   name: string;
   email: string;
   password: string;
@@ -21,6 +47,7 @@ type SeedUser = {
 };
 
 const log = (msg: string) => console.log(`[seed] ${msg}`);
+const makeSeedKey = (kind: string, key: string) => `krishihaat-demo-seed-v1:${kind}:${key}`;
 const seedHarvestDate = (daysFromToday: number) => {
   const date = new Date();
   date.setUTCHours(0, 0, 0, 0);
@@ -30,7 +57,17 @@ const seedHarvestDate = (daysFromToday: number) => {
 
 const upsertAuthUser = async (seed: SeedUser) => {
   const email = seed.email.toLowerCase().trim();
-  const existing = await UserModel.findOne({ email }).lean() as any;
+  const existing = await UserModel.findOne({ email }).select("+seedKey").lean() as any;
+  const ownedAccount = await UserModel.findOne({ seedKey: seed.seedKey }).select("+seedKey").lean() as any;
+  if (ownedAccount && String(ownedAccount.email).toLowerCase() !== email) {
+    throw new Error(`Seed-owned user email does not match configured email for ${seed.seedKey}`);
+  }
+  if (existing && existing.seedKey !== seed.seedKey) {
+    throw new Error(
+      `Refusing to modify unowned user account. Matching email alone cannot prove seed ownership. Verify ownership independently and follow the seed interruption recovery steps in README.md, or configure a different seed email.`,
+    );
+  }
+  let createdUserId: string | undefined;
 
   if (!existing) {
     log(`creating auth user: ${email} (${seed.role})`);
@@ -48,9 +85,11 @@ const upsertAuthUser = async (seed: SeedUser) => {
       } as any,
     });
 
-    if (!res?.user?.id) {
+    const userId = res?.user?.id;
+    if (typeof userId !== "string" || userId.trim().length === 0) {
       throw new Error(`Failed to create user ${email}`);
     }
+    createdUserId = userId;
   } else {
     log(`exists, skipping create: ${email}`);
   }
@@ -64,135 +103,312 @@ const upsertAuthUser = async (seed: SeedUser) => {
   if (seed.role === "operator") update.isVerified = seed.isVerified === true;
   if (seed.role === "admin") update.isVerified = true;
   if (seed.role === "user") update.isVerified = false;
+  update.seedKey = seed.seedKey;
 
-  await UserModel.updateOne({ email }, { $set: update });
-  return UserModel.findOne({ email }).lean() as any;
+  if (!createdUserId && !existing) {
+    throw new Error(`Could not identify the seeded user account: ${email}`);
+  }
+  const selector = createdUserId
+    ? { _id: createdUserId, email, seedKey: { $exists: false } }
+    : { _id: existing._id, email, seedKey: seed.seedKey };
+  const result = await UserModel.updateOne(selector, { $set: update });
+  if (result.matchedCount !== 1) {
+    throw new Error(`Could not mark seeded user account as owned: ${email}`);
+  }
+  const userSelector = createdUserId
+    ? { _id: createdUserId, email }
+    : { _id: existing._id, email, seedKey: seed.seedKey };
+  const user = await UserModel.findOne(userSelector).select("+seedKey").lean() as any;
+  if (!user || user.seedKey !== seed.seedKey) {
+    throw new Error(`Seed ownership could not be verified for user account: ${email}`);
+  }
+  return user;
 };
 
-const ensureCrop = async (crop: { name: string; category: any; image: string; season: string; description: string; isActive?: boolean }) => {
-  const existing = await CropModel.findOne({ name: crop.name }).lean();
-  if (existing) { log(`crop exists: ${crop.name}`); return existing; }
+const ensureCrop = async (crop: { seedKey: string; name: string; category: any; image: string; season: string; description: string; isActive?: boolean }) => {
+  const existing = await CropModel.findOne({ seedKey: crop.seedKey }).select("+seedKey").lean();
+  if (existing) {
+    if (existing.name !== crop.name) throw new Error(`Seed crop ownership mismatch: ${crop.seedKey}`);
+    log(`seed crop exists: ${crop.name}`);
+    return existing;
+  }
+  const collision = await CropModel.findOne({ name: crop.name }).select("+seedKey").lean();
+  if (collision) throw new Error(`Refusing to use unowned crop with the seed name: ${crop.name}`);
   log(`creating crop: ${crop.name}`);
   return (await CropModel.create({ ...crop, isActive: crop.isActive ?? true })).toObject();
 };
 
-const ensureBatch = async (key: { title: string; operatorEmail: string }, data: any) => {
-  const existing = await BatchModel.findOne({ title: key.title, operatorEmail: key.operatorEmail.toLowerCase() }).lean();
+const ensureBatch = async (key: { seedKey: string; title: string; operatorEmail: string }, data: any) => {
+  const existing = await BatchModel.findOne({ seedKey: key.seedKey }).select("+seedKey").lean() as any;
   if (existing) {
-    if (existing.status === "open" && data.status === "open" && new Date(existing.harvestDate).getTime() < Date.now()) {
-      await BatchModel.updateOne({ _id: existing._id, status: "open" }, { $set: { harvestDate: data.harvestDate } });
-      return BatchModel.findById(existing._id).lean();
+    if (
+      existing.title !== key.title ||
+      String(existing.operatorEmail).toLowerCase() !== key.operatorEmail.toLowerCase()
+    ) {
+      throw new Error(`Seed batch ownership mismatch: ${key.seedKey}`);
     }
-    log(`batch exists: ${key.title}`);
+    if (existing.status === "open" && data.status === "open" && new Date(existing.harvestDate).getTime() < Date.now()) {
+      await BatchModel.updateOne(
+        { _id: existing._id, seedKey: key.seedKey, status: "open" },
+        { $set: { harvestDate: data.harvestDate } },
+      );
+      const refreshed = await BatchModel.findById(existing._id).select("+seedKey").lean();
+      if (!refreshed) throw new Error(`Seed batch disappeared during date refresh: ${key.title}`);
+      return refreshed;
+    }
+    log(`seed batch exists: ${key.title}`);
     return existing;
   }
+  const collision = await BatchModel.findOne({
+    title: key.title,
+    operatorEmail: key.operatorEmail.toLowerCase(),
+  }).select("+seedKey").lean();
+  if (collision) throw new Error(`Refusing to use unowned batch with the seed title: ${key.title}`);
   log(`creating batch: ${key.title}`);
-  return (await BatchModel.create(data)).toObject();
+  const created = await BatchModel.create(data);
+  const seeded = await BatchModel.findById(created._id).select("+seedKey").lean();
+  if (!seeded) throw new Error(`Seed batch could not be loaded after creation: ${key.title}`);
+  return seeded;
 };
 
 const ensureOrder = async (tranId: string, data: any) => {
-  const existing = await OrderModel.findOne({ tranId }).lean();
-  if (existing) { log(`order exists: ${tranId}`); return existing; }
+  const existing = await OrderModel.findOne({ seedKey: data.seedKey }).select("+seedKey").lean();
+  if (existing) {
+    if (existing.tranId !== tranId) throw new Error(`Seed order ownership mismatch: ${data.seedKey}`);
+    log(`seed order exists: ${tranId}`);
+    return existing;
+  }
+  const collision = await OrderModel.findOne({ tranId }).select("+seedKey").lean();
+  if (collision) throw new Error(`Refusing to use unowned order transaction: ${tranId}`);
   log(`creating order: ${tranId}`);
   return (await OrderModel.create(data)).toObject();
 };
 
-const ensurePayment = async (tranId: string, status: "VALID" | "FAILED" | "CANCELLED", data: any) => {
-  const existing = await PaymentModel.findOne({ tranId, status }).lean();
-  if (existing) { log(`payment exists: ${tranId} ${status}`); return existing; }
+const ensurePayment = async (seedKey: string, tranId: string, status: "VALID" | "FAILED" | "CANCELLED", data: any) => {
+  const existing = await PaymentModel.findOne({ seedKey }).select("+seedKey").lean();
+  if (existing) {
+    if (existing.tranId !== tranId || existing.status !== status) {
+      throw new Error(`Seed payment ownership mismatch: ${seedKey}`);
+    }
+    log(`seed payment exists: ${tranId} ${status}`);
+    return existing;
+  }
+  const collision = await PaymentModel.findOne({ tranId }).select("+seedKey").lean();
+  if (collision) throw new Error(`Refusing to use unowned payment transaction: ${tranId}`);
   log(`creating payment: ${tranId} ${status}`);
-  return (await PaymentModel.create(data)).toObject();
+  return (await PaymentModel.create({ ...data, seedKey })).toObject();
+};
+
+const ensurePaymentForOrder = async (
+  order: any,
+  status: "VALID" | "FAILED" | "CANCELLED",
+  seedKey: string,
+) => {
+  const expectedOrderPaymentStatus = status === "VALID" ? "paid" : "unpaid";
+  if (order.paymentStatus !== expectedOrderPaymentStatus) {
+    throw new Error(`Seed payment status does not match order ${order.tranId}`);
+  }
+  return ensurePayment(seedKey, order.tranId, status, {
+    orderId: order._id,
+    batchId: order.batchId,
+    provider: "sslcommerz",
+    tranId: order.tranId,
+    valId: "",
+    gatewayRef: "",
+    amount: order.totalAmount,
+    currency: "BDT",
+    status,
+    cardType: "DEMO ONLY - NOT GATEWAY VERIFIED",
+    demoOnly: true,
+    buyerEmail: order.buyerEmail,
+    operatorEmail: order.operatorEmail,
+    cropName: order.cropName,
+  });
+};
+
+const reconcileSeededBatchStock = async (batch: any) => {
+  const [totals] = await OrderModel.aggregate([
+    { $match: { batchId: batch._id, paymentStatus: "paid" } },
+    { $group: { _id: null, reservedKg: { $sum: "$quantityKg" } } },
+  ]);
+  const reservedKg = Number(totals?.reservedKg ?? 0);
+  if (reservedKg > batch.totalKg) {
+    throw new Error(`Seeded paid orders exceed batch quantity for ${batch.title}`);
+  }
+  const result = await BatchModel.updateOne(
+    { _id: batch._id, seedKey: batch.seedKey, operatorEmail: batch.operatorEmail },
+    { $set: { availableKg: batch.totalKg - reservedKg } },
+  );
+  if (result.matchedCount !== 1) {
+    throw new Error(`Seed ownership could not be verified for batch: ${batch.title}`);
+  }
+};
+
+const ensureSeedOwnershipIndex = async (
+  collectionName: string,
+  indexName: string,
+  createIndex: () => Promise<string>,
+) => {
+  try {
+    const createdIndexName = await createIndex();
+    if (createdIndexName !== indexName) {
+      throw new Error(`Unexpected index name: ${createdIndexName}`);
+    }
+  } catch {
+    throw new Error(
+      `Seed readiness failed: unable to ensure index "${indexName}" on "${collectionName}". Resolve duplicate seedKey values or conflicting index definitions manually, then rerun. No seed records were written; existing indexes were not dropped or replaced.`,
+    );
+  }
+};
+
+const ensureSeedOwnershipIndexes = async () => {
+  await ensureSeedOwnershipIndex("users", "user_seed_key_unique", () =>
+    UserModel.collection.createIndex(
+      { seedKey: 1 },
+      { unique: true, sparse: true, name: "user_seed_key_unique" },
+    ),
+  );
+  await ensureSeedOwnershipIndex("crops", "crop_seed_key_unique", () =>
+    CropModel.collection.createIndex(
+      { seedKey: 1 },
+      { unique: true, sparse: true, name: "crop_seed_key_unique" },
+    ),
+  );
+  await ensureSeedOwnershipIndex("batches", "batch_seed_key_unique", () =>
+    BatchModel.collection.createIndex(
+      { seedKey: 1 },
+      { unique: true, sparse: true, name: "batch_seed_key_unique" },
+    ),
+  );
+  await ensureSeedOwnershipIndex("orders", "order_seed_key_unique", () =>
+    OrderModel.collection.createIndex(
+      { seedKey: 1 },
+      { unique: true, sparse: true, name: "order_seed_key_unique" },
+    ),
+  );
+  await ensureSeedOwnershipIndex("payments", "payment_seed_key_unique", () =>
+    PaymentModel.collection.createIndex(
+      { seedKey: 1 },
+      { unique: true, sparse: true, name: "payment_seed_key_unique" },
+    ),
+  );
 };
 
 const main = async () => {
   await connectDatabase();
+  await ensureSeedOwnershipIndexes();
 
-  const adminEmail = process.env.ADMIN_SEED_EMAIL?.trim();
-  const adminPassword = process.env.ADMIN_SEED_PASSWORD?.trim();
   const adminName = process.env.ADMIN_SEED_NAME?.trim() || "KrishiHaat Admin";
-  if (!adminEmail || !adminPassword) {
-    throw new Error("ADMIN_SEED_EMAIL and ADMIN_SEED_PASSWORD are required for seeding");
-  }
 
-  const admin = await upsertAuthUser({ name: adminName, email: adminEmail, password: adminPassword, role: "admin", isVerified: true, district: "Dhaka" });
+  const admin = await upsertAuthUser({ seedKey: makeSeedKey("user", "admin"), name: adminName, email: adminEmail, password: adminPassword, role: "admin", isVerified: true, district: "Dhaka" });
 
-  // Test accounts (passwords from env to avoid hardcoded secrets)
-  const operatorPassword = process.env.OPERATOR_SEED_PASSWORD?.trim() || adminPassword;
-  const buyerPassword = process.env.BUYER_SEED_PASSWORD?.trim() || adminPassword;
-
-  const op1 = await upsertAuthUser({ name: "Rahim Agro Cooperative", email: process.env.OPERATOR_SEED_EMAIL?.trim() || "operator@krishihaat.test", password: operatorPassword, role: "operator", isVerified: true, phone: "01711000001", district: "Rajshahi", address: "Paba, Rajshahi", farmName: "Rahim Agro Cooperative" });
-  const op2 = await upsertAuthUser({ name: "Barisal Fresh Farm", email: process.env.OPERATOR2_SEED_EMAIL?.trim() || "operator2@krishihaat.test", password: operatorPassword, role: "operator", isVerified: true, phone: "01711000002", district: "Barishal", address: "Babuganj, Barishal", farmName: "Barisal Fresh Farm" });
-  const pendingOp = await upsertAuthUser({ name: "Pending Verification Farm", email: process.env.PENDING_OPERATOR_SEED_EMAIL?.trim() || "pending-operator@krishihaat.test", password: operatorPassword, role: "operator", isVerified: false, phone: "01711000003", district: "Dhaka", address: "Savar, Dhaka", farmName: "Pending Verification Farm" });
-  const buyer = await upsertAuthUser({ name: "Karim Buyer", email: process.env.BUYER_SEED_EMAIL?.trim() || "buyer@krishihaat.test", password: buyerPassword, role: "user", isVerified: false, phone: "01811000001", district: "Dhaka", address: "Mirpur, Dhaka" });
-
-  const cropsData = [
-    { name: "Mango (Himsagar)", category: "Fruit", image: "https://images.unsplash.com/photo-1553279768-865429fa0078?w=800&q=80", season: "Summer", description: "Sweet Himsagar mangoes from Rajshahi region." },
-    { name: "Tomato", category: "Vegetable", image: "https://images.unsplash.com/photo-1546094096-0df4bcaaa337?w=800&q=80", season: "Winter", description: "Fresh field tomatoes for everyday cooking." },
-    { name: "BRRI Dhan 28", category: "Rice & Grain", image: "https://images.unsplash.com/photo-1536304993881-ff6e9eefa2a6?w=800&q=80", season: "Boro", description: "Popular Boro season rice grain." },
-    { name: "Rui Fish", category: "Fish", image: "https://images.unsplash.com/photo-1534043464124-3be32fe000c9?w=800&q=80", season: "Year-round", description: "Freshwater rui fish from local ponds." },
-    { name: "Natural Honey", category: "Honey & Dairy", image: "https://images.unsplash.com/photo-1587049352846-4a222e784d38?w=800&q=80", season: "Spring", description: "Raw natural honey from mustard flowers." },
-    { name: "Dry Red Chili", category: "Spice", image: "https://images.unsplash.com/photo-1588252303782-cb80119abd6d?w=800&q=80", season: "Winter", description: "Sun-dried red chili with strong aroma." },
-    { name: "Potato (Diamond)", category: "Vegetable", image: "https://images.unsplash.com/photo-1518977676601-b53f82aba655?w=800&q=80", season: "Winter", description: "Diamond variety potatoes for household use." },
-    { name: "Pineapple", category: "Fruit", image: "https://images.unsplash.com/photo-1550258987-190a2d41a8ba?w=800&q=80", season: "Summer", description: "Juicy pineapples from hill and plain regions." },
-  ] as const;
+  const op1 = await upsertAuthUser({ seedKey: makeSeedKey("user", "operator-1"), name: "Rahim Agro Cooperative", email: process.env.OPERATOR_SEED_EMAIL?.trim() || "operator@krishihaat.test", password: operatorPassword, role: "operator", isVerified: true, phone: "01711000001", district: "Rajshahi", address: "Paba, Rajshahi", farmName: "Rahim Agro Cooperative" });
+  const op2 = await upsertAuthUser({ seedKey: makeSeedKey("user", "operator-2"), name: "Barisal Fresh Farm", email: process.env.OPERATOR2_SEED_EMAIL?.trim() || "operator2@krishihaat.test", password: operatorPassword, role: "operator", isVerified: true, phone: "01711000002", district: "Barishal", address: "Babuganj, Barishal", farmName: "Barisal Fresh Farm" });
+  const pendingOp = await upsertAuthUser({ seedKey: makeSeedKey("user", "pending-operator"), name: "Pending Verification Farm", email: process.env.PENDING_OPERATOR_SEED_EMAIL?.trim() || "pending-operator@krishihaat.test", password: operatorPassword, role: "operator", isVerified: false, phone: "01711000003", district: "Dhaka", address: "Savar, Dhaka", farmName: "Pending Verification Farm" });
+  const buyer = await upsertAuthUser({ seedKey: makeSeedKey("user", "buyer"), name: "Karim Buyer", email: process.env.BUYER_SEED_EMAIL?.trim() || "buyer@krishihaat.test", password: buyerPassword, role: "user", isVerified: false, phone: "01811000001", district: "Dhaka", address: "Mirpur, Dhaka" });
+  const buyer2 = await upsertAuthUser({ seedKey: makeSeedKey("user", "buyer-2"), name: "Sadia Buyer", email: process.env.BUYER2_SEED_EMAIL?.trim() || "buyer2@krishihaat.test", password: buyerPassword, role: "user", isVerified: false, phone: "01811000002", district: "Chattogram", address: "Agrabad, Chattogram" });
 
   const crops = [] as any[];
-  for (const c of cropsData) crops.push(await ensureCrop(c as any));
-  const cropByName = new Map(crops.map((c: any) => [c.name, c]));
-
-  const batchDefs = [
-    { key: "Rajshahi Himsagar Pre-Order", operator: op1, crop: "Mango (Himsagar)", title: "Rajshahi Himsagar Pre-Order", district: "Rajshahi", harvestOffset: 160, totalKg: 500, availableKg: 500, pricePerKg: 180, minOrderKg: 5, deliveryCharge: 120, status: "open" },
-    { key: "Winter Tomato Batch", operator: op1, crop: "Tomato", title: "Winter Tomato Batch", district: "Rajshahi", harvestOffset: 350, totalKg: 300, availableKg: 220, pricePerKg: 60, minOrderKg: 5, deliveryCharge: 80, status: "open" },
-    { key: "Boro Rice Reserve", operator: op1, crop: "BRRI Dhan 28", title: "Boro Rice Reserve", district: "Natore", harvestOffset: 120, totalKg: 1000, availableKg: 1000, pricePerKg: 55, minOrderKg: 20, deliveryCharge: 150, status: "open" },
-    { key: "Pond Rui Fish Harvest", operator: op2, crop: "Rui Fish", title: "Pond Rui Fish Harvest", district: "Barishal", harvestOffset: 95, totalKg: 200, availableKg: 80, pricePerKg: 350, minOrderKg: 2, deliveryCharge: 100, status: "open" },
-    { key: "Mustard Flower Honey", operator: op2, crop: "Natural Honey", title: "Mustard Flower Honey", district: "Jashore", harvestOffset: 40, totalKg: 100, availableKg: 40, pricePerKg: 900, minOrderKg: 1, deliveryCharge: 90, status: "open" },
-    { key: "Dry Chili Lot", operator: op1, crop: "Dry Red Chili", title: "Dry Chili Lot", district: "Bogura", harvestOffset: 30, totalKg: 150, availableKg: 0, pricePerKg: 420, minOrderKg: 2, deliveryCharge: 70, status: "open" },
-    { key: "Diamond Potato Stock", operator: op2, crop: "Potato (Diamond)", title: "Diamond Potato Stock", district: "Munshiganj", harvestOffset: -30, totalKg: 800, availableKg: 200, pricePerKg: 35, minOrderKg: 10, deliveryCharge: 120, status: "dispatched" },
-    { key: "Sweet Pineapple Batch", operator: op2, crop: "Pineapple", title: "Sweet Pineapple Batch", district: "Tangail", harvestOffset: -50, totalKg: 400, availableKg: 100, pricePerKg: 70, minOrderKg: 5, deliveryCharge: 100, status: "delivered" },
-    { key: "Early Tomato Batch", operator: op1, crop: "Tomato", title: "Early Tomato Batch", district: "Rajshahi", harvestOffset: -80, totalKg: 250, availableKg: 50, pricePerKg: 65, minOrderKg: 5, deliveryCharge: 80, status: "delivered" },
-    { key: "Premium Himsagar Lot B", operator: op1, crop: "Mango (Himsagar)", title: "Premium Himsagar Lot B", district: "Chapainawabganj", harvestOffset: 170, totalKg: 350, availableKg: 350, pricePerKg: 200, minOrderKg: 10, deliveryCharge: 130, status: "open" },
-  ];
-
-  const batches = [] as any[];
-  for (const def of batchDefs) {
-    const crop = cropByName.get(def.crop);
-    const op = def.operator as any;
-    batches.push(await ensureBatch({ title: def.key, operatorEmail: op.email }, {
-      cropId: crop._id, cropName: crop.name, category: crop.category, title: def.title,
-      description: `${def.title} from ${op.farmName}. Fresh harvest pre-order.`,
-      image: crop.image, district: def.district, harvestDate: seedHarvestDate(def.harvestOffset),
-      totalKg: def.totalKg, availableKg: def.availableKg, pricePerKg: def.pricePerKg,
-      minOrderKg: def.minOrderKg, deliveryCharge: def.deliveryCharge, status: def.status,
-      operatorName: op.name, operatorEmail: String(op.email).toLowerCase(), farmName: op.farmName,
+  for (const cropFixture of SEED_CROP_FIXTURES) {
+    crops.push(await ensureCrop({
+      ...cropFixture,
+      seedKey: makeSeedKey("crop", cropFixture.name),
     }));
   }
+  const cropByName = new Map(crops.map((crop: any) => [crop.name, crop]));
+  const operatorByKey = new Map([
+    ["operator-1", op1],
+    ["operator-2", op2],
+  ]);
+  const buyerByKey = new Map([
+    ["buyer", buyer],
+    ["buyer-2", buyer2],
+  ]);
 
-  // Paid orders (idempotent by tranId)
-  const deliveredBatch = batches.find((b: any) => b.title === "Sweet Pineapple Batch");
-  const dispatchedBatch = batches.find((b: any) => b.title === "Diamond Potato Stock");
-  const deliveredTomato = batches.find((b: any) => b.title === "Early Tomato Batch");
+  const batches = [] as any[];
+  const batchByKey = new Map<string, any>();
+  for (const fixture of SEED_BATCH_FIXTURES) {
+    const crop = cropByName.get(fixture.cropName);
+    const operator = operatorByKey.get(fixture.operatorKey);
+    if (!crop || !crop.isActive) {
+      throw new Error(`Refusing to create a seed batch without an active crop: ${fixture.cropName}`);
+    }
+    if (!operator) {
+      throw new Error(`Seed batch references an unknown operator: ${fixture.operatorKey}`);
+    }
 
-  const makeOrder = (batch: any, qty: number, tranId: string, status: string, paymentStatus: string) => ({
-    batchId: batch._id, batchTitle: batch.title, cropName: batch.cropName, image: batch.image,
-    harvestDate: batch.harvestDate, operatorEmail: batch.operatorEmail, farmName: batch.farmName,
-    buyerName: (buyer as any).name, buyerEmail: String((buyer as any).email).toLowerCase(),
-    buyerPhone: "01811000001", deliveryAddress: "Mirpur, Dhaka", deliveryDistrict: "Dhaka",
-    quantityKg: qty, pricePerKg: batch.pricePerKg, deliveryCharge: batch.deliveryCharge,
-    totalAmount: qty * batch.pricePerKg + batch.deliveryCharge,
-    status, paymentStatus, tranId,
+    const batchKey = makeSeedKey("batch", fixture.key);
+    const batch = await ensureBatch(
+      { seedKey: batchKey, title: fixture.title, operatorEmail: operator.email },
+      {
+        seedKey: batchKey,
+        cropId: crop._id,
+        cropName: crop.name,
+        category: crop.category,
+        title: fixture.title,
+        description: fixture.description,
+        image: crop.image,
+        district: fixture.district,
+        harvestDate: seedHarvestDate(fixture.harvestOffset),
+        totalKg: fixture.totalKg,
+        availableKg: fixture.totalKg,
+        pricePerKg: fixture.pricePerKg,
+        minOrderKg: fixture.minOrderKg,
+        deliveryCharge: fixture.deliveryCharge,
+        status: fixture.status,
+        operatorName: operator.name,
+        operatorEmail: String(operator.email).toLowerCase(),
+        farmName: operator.farmName,
+      },
+    );
+    batches.push(batch);
+    batchByKey.set(fixture.key, batch);
+  }
+
+  const makeOrder = (fixture: (typeof SEED_ORDER_FIXTURES)[number], batch: any, orderBuyer: any) => ({
+    seedKey: makeSeedKey("order", fixture.tranId),
+    batchId: batch._id,
+    batchTitle: batch.title,
+    cropName: batch.cropName,
+    image: batch.image,
+    harvestDate: batch.harvestDate,
+    operatorEmail: batch.operatorEmail,
+    farmName: batch.farmName,
+    buyerName: orderBuyer.name,
+    buyerEmail: String(orderBuyer.email).toLowerCase(),
+    buyerPhone: orderBuyer.phone,
+    deliveryAddress: orderBuyer.address,
+    deliveryDistrict: orderBuyer.district,
+    quantityKg: fixture.quantityKg,
+    pricePerKg: batch.pricePerKg,
+    deliveryCharge: batch.deliveryCharge,
+    totalAmount: fixture.quantityKg * batch.pricePerKg + batch.deliveryCharge,
+    status: fixture.status,
+    paymentStatus: fixture.paymentStatus,
+    tranId: fixture.tranId,
   });
 
-  if (deliveredBatch) {
-    const o = await ensureOrder("KH-SEED-PAID-001", makeOrder(deliveredBatch, 10, "KH-SEED-PAID-001", "delivered", "paid"));
-    await ensurePayment("KH-SEED-PAID-001", "VALID", { orderId: o._id, batchId: deliveredBatch._id, provider: "stripe", tranId: "KH-SEED-PAID-001", valId: "", gatewayRef: "seed-stripe-001", amount: o.totalAmount, currency: "BDT", status: "VALID", cardType: "stripe", buyerEmail: o.buyerEmail, operatorEmail: o.operatorEmail, cropName: o.cropName });
+  for (const fixture of SEED_ORDER_FIXTURES) {
+    const batch = batchByKey.get(fixture.batchKey);
+    const orderBuyer = buyerByKey.get(fixture.buyerKey);
+    if (!batch || !orderBuyer) {
+      throw new Error(`Seed order references an unknown batch or buyer: ${fixture.tranId}`);
+    }
+    const order = await ensureOrder(
+      fixture.tranId,
+      makeOrder(fixture, batch, orderBuyer),
+    );
+    if (fixture.paymentRecordStatus) {
+      await ensurePaymentForOrder(
+        order,
+        fixture.paymentRecordStatus,
+        makeSeedKey("payment", order.tranId),
+      );
+    }
   }
-  if (dispatchedBatch) {
-    const o = await ensureOrder("KH-SEED-PAID-002", makeOrder(dispatchedBatch, 20, "KH-SEED-PAID-002", "dispatched", "paid"));
-    await ensurePayment("KH-SEED-PAID-002", "VALID", { orderId: o._id, batchId: dispatchedBatch._id, provider: "sslcommerz", tranId: "KH-SEED-PAID-002", valId: "seed-val-002", gatewayRef: "", amount: o.totalAmount, currency: "BDT", status: "VALID", cardType: "BKASH-BKash", buyerEmail: o.buyerEmail, operatorEmail: o.operatorEmail, cropName: o.cropName });
-  }
-  if (deliveredTomato) {
-    const o = await ensureOrder("KH-SEED-PAID-003", makeOrder(deliveredTomato, 15, "KH-SEED-PAID-003", "delivered", "paid"));
-    await ensurePayment("KH-SEED-PAID-003", "VALID", { orderId: o._id, batchId: deliveredTomato._id, provider: "sslcommerz", tranId: "KH-SEED-PAID-003", valId: "seed-val-003", gatewayRef: "", amount: o.totalAmount, currency: "BDT", status: "VALID", cardType: "VISA", buyerEmail: o.buyerEmail, operatorEmail: o.operatorEmail, cropName: o.cropName });
+
+  for (const batch of batches) {
+    if (batch) await reconcileSeededBatchStock(batch);
   }
 
   log("Seed complete.");
@@ -201,6 +417,7 @@ const main = async () => {
   log(`Operator 2: ${(op2 as any).email}`);
   log(`Pending operator: ${(pendingOp as any).email}`);
   log(`Buyer: ${(buyer as any).email}`);
+  log(`Buyer 2: ${(buyer2 as any).email}`);
 };
 
 main()

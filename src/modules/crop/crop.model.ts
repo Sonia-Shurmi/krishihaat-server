@@ -10,6 +10,7 @@ const cropSchema = new Schema(
     season: { type: String, required: true, trim: true },
     description: { type: String, required: true, trim: true },
     isActive: { type: Boolean, default: true },
+    seedKey: { type: String, trim: true, select: false },
   },
   {
     timestamps: { createdAt: true, updatedAt: false },
@@ -18,6 +19,7 @@ const cropSchema = new Schema(
 );
 
 cropSchema.index({ category: 1, isActive: 1 });
+cropSchema.index({ seedKey: 1 }, { unique: true, sparse: true, name: "crop_seed_key_unique" });
 
 export type Crop = InferSchemaType<typeof cropSchema>;
 export type CropDocument = HydratedDocument<Crop>;

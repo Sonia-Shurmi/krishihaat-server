@@ -17,6 +17,8 @@ const paymentSchema = new Schema(
     buyerEmail: { type: String, required: true, trim: true, lowercase: true },
     operatorEmail: { type: String, required: true, trim: true, lowercase: true },
     cropName: { type: String, required: true, trim: true },
+    demoOnly: { type: Boolean, default: false },
+    seedKey: { type: String, trim: true, select: false },
   },
   {
     timestamps: { createdAt: true, updatedAt: false },
@@ -28,6 +30,7 @@ paymentSchema.index({ tranId: 1, status: 1 }, { unique: true });
 paymentSchema.index({ buyerEmail: 1, createdAt: -1 });
 paymentSchema.index({ operatorEmail: 1, createdAt: -1 });
 paymentSchema.index({ createdAt: -1 });
+paymentSchema.index({ seedKey: 1 }, { unique: true, sparse: true, name: "payment_seed_key_unique" });
 
 export type Payment = InferSchemaType<typeof paymentSchema>;
 export type PaymentDocument = HydratedDocument<Payment>;

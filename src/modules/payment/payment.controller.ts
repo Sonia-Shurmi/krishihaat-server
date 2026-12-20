@@ -11,17 +11,20 @@ export const initiatePayment = asyncHandler(async (req, res) => {
 });
 
 export const sslSuccess = asyncHandler(async (req, res) => {
-  const redirectUrl = await paymentService.handleSslSuccess(String(req.params.tranId || ""), req.body);
+  const callback = req.method === "GET" ? req.query : req.body;
+  const redirectUrl = await paymentService.handleSslSuccess(String(req.params.tranId || ""), callback);
   res.redirect(302, redirectUrl);
 });
 
 export const sslFail = asyncHandler(async (req, res) => {
-  const redirectUrl = await paymentService.handleSslFail(String(req.params.tranId || ""), req.body);
+  const callback = req.method === "GET" ? req.query : req.body;
+  const redirectUrl = await paymentService.handleSslFail(String(req.params.tranId || ""), callback);
   res.redirect(302, redirectUrl);
 });
 
 export const sslCancel = asyncHandler(async (req, res) => {
-  const redirectUrl = await paymentService.handleSslCancel(String(req.params.tranId || ""), req.body);
+  const callback = req.method === "GET" ? req.query : req.body;
+  const redirectUrl = await paymentService.handleSslCancel(String(req.params.tranId || ""), callback);
   res.redirect(302, redirectUrl);
 });
 
