@@ -1,11 +1,13 @@
 ﻿import { env } from "../../config/env.js";
 import { CropModel } from "../crop/crop.model.js";
 import { BatchModel } from "../batch/batch.model.js";
-import { badRequest } from "../../shared/utils/AppError.js";
+import { AppError, badRequest } from "../../shared/utils/AppError.js";
 import { assertValid, requireString, type FieldErrors } from "../../shared/utils/validate.js";
 import type { CurrentUser } from "../../types/express.js";
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
 
 const parseBody = (body: unknown) => {
   const errors: FieldErrors = {};
@@ -54,7 +56,7 @@ const buildContext = async () => {
 export const askHarvestAssistant = async (body: unknown, _buyer: CurrentUser) => {
   const { message, history } = parseBody(body);
   const apiKey = env.GEMINI_API_KEY;
-  if (!apiKey) throw badRequest("GEMINI_API_KEY is not configured on the server");
+  if (!apiKey) throw new AppError(503, "The harvest assistant is not configured on the server.");
 
   const context = await buildContext();
   const systemInstruction = [
@@ -78,10 +80,10 @@ export const askHarvestAssistant = async (body: unknown, _buyer: CurrentUser) =>
   ];
 
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemInstruction }] },
         contents,
@@ -90,20 +92,29 @@ export const askHarvestAssistant = async (body: unknown, _buyer: CurrentUser) =>
     },
   );
 
-  const data = (await response.json().catch(() => ({}))) as any;
-  if (!response.ok) {
-    const msg = data?.error?.message || "AI service is currently unavailable";
-    throw badRequest(msg);
+  const responseText = await response.text();
+  let data: unknown;
+  try {
+    data = responseText ? JSON.parse(responseText) : null;
+  } catch {
+    throw new AppError(502, "The harvest assistant returned an invalid response.");
   }
 
-  const text =
-    data?.candidates?.[0]?.content?.parts
-      ?.map((p: any) => (typeof p?.text === "string" ? p.text : ""))
-      .join("")
-      .trim() || "";
+  if (!response.ok) {
+    throw new AppError(502, "The harvest assistant is temporarily unavailable. Please try again.");
+  }
+
+  const candidates = isRecord(data) && Array.isArray(data.candidates) ? data.candidates : [];
+  const firstCandidate = candidates[0];
+  const content = isRecord(firstCandidate) && isRecord(firstCandidate.content) ? firstCandidate.content : null;
+  const parts = content && Array.isArray(content.parts) ? content.parts : [];
+  const text = parts
+    .map((part) => (isRecord(part) && typeof part.text === "string" ? part.text : ""))
+    .join("")
+    .trim();
 
   if (!text) {
-    throw badRequest("AI did not return a response. Please try again.");
+    throw new AppError(502, "The harvest assistant did not return a response. Please try again.");
   }
 
   return {
