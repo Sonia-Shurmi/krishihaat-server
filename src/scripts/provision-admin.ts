@@ -14,6 +14,7 @@ import {
   isOwnedProvisioningUser,
   type AdminProvisioningLockRecord,
 } from "../lib/admin-provisioning.js";
+import { isStrongPassword, passwordPolicyMessage } from "../shared/utils/password.js";
 
 const approvedMongoHost = "cluster0.pfeklqn.mongodb.net";
 const approvedDatabase = "KrishiKhaat";
@@ -233,9 +234,9 @@ const main = async (): Promise<void> => {
       "ADMIN_SEED_EMAIL and ADMIN_SEED_PASSWORD must be configured.",
     );
   }
-  if (adminPassword.length < 6) {
+  if (!isStrongPassword(adminPassword)) {
     throw new SafeProvisioningError(
-      "ADMIN_SEED_PASSWORD does not meet the configured password policy.",
+      `ADMIN_SEED_PASSWORD does not meet the configured password policy. ${passwordPolicyMessage()}`,
     );
   }
 

@@ -1,3 +1,5 @@
+import { isStrongPassword, passwordPolicyMessage } from "../shared/utils/password.js";
+
 export type SeedCredentials = {
   adminEmail: string;
   adminPassword: string;
@@ -24,6 +26,16 @@ export const requireSeedCredentials = (input: {
 
   if (new Set([adminPassword, operatorPassword, buyerPassword]).size !== 3) {
     throw new Error("Admin, operator, and buyer seed passwords must be distinct");
+  }
+
+  for (const [name, password] of [
+    ["ADMIN_SEED_PASSWORD", adminPassword],
+    ["OPERATOR_SEED_PASSWORD", operatorPassword],
+    ["BUYER_SEED_PASSWORD", buyerPassword],
+  ] as const) {
+    if (!isStrongPassword(password)) {
+      throw new Error(`${name} does not meet the configured password policy. ${passwordPolicyMessage()}`);
+    }
   }
 
   return { adminEmail, adminPassword, operatorPassword, buyerPassword };

@@ -114,15 +114,18 @@ export const setOperatorVerification = async (userId: string, body: unknown) => 
 };
 
 export const getAdminOverview = async () => {
-  const [totalUsers, totalOperators, pendingOperators, totalBatches, revenueAgg, batchStatusAgg, cropCategoryAgg] = await Promise.all([
-    UserModel.countDocuments({}),
-    UserModel.countDocuments({ role: "operator" }),
-    UserModel.countDocuments({
-      role: "operator",
-      isVerified: { $ne: true },
-      verificationStatus: { $ne: "rejected" },
-    }),
-    BatchModel.countDocuments({}),
+  // Every headline number comes from an aggregation pipeline, as the assignment requires.
+  const [totalUsersAgg, totalOperatorsAgg, pendingOperatorsAgg, totalBatchesAgg, revenueAgg, batchStatusAgg, cropCategoryAgg] = await Promise.all([
+    UserModel.aggregate([{ $group: { _id: null, count: { $sum: 1 } } }]),
+    UserModel.aggregate([
+      { $match: { role: "operator" } },
+      { $group: { _id: null, count: { $sum: 1 } } },
+    ]),
+    UserModel.aggregate([
+      { $match: { role: "operator", isVerified: { $ne: true }, verificationStatus: { $ne: "rejected" } } },
+      { $group: { _id: null, count: { $sum: 1 } } },
+    ]),
+    BatchModel.aggregate([{ $group: { _id: null, count: { $sum: 1 } } }]),
     PaymentModel.aggregate([
       { $match: { status: "VALID", demoOnly: { $ne: true }, tranId: { $not: /^KH-SEED-/ } } },
       { $group: { _id: null, totalRevenue: { $sum: "$amount" }, totalTransactions: { $sum: 1 } } },
@@ -132,10 +135,10 @@ export const getAdminOverview = async () => {
   ]);
 
   return {
-    totalUsers,
-    totalOperators,
-    pendingOperatorVerifications: pendingOperators,
-    totalBatches,
+    totalUsers: totalUsersAgg[0]?.count ?? 0,
+    totalOperators: totalOperatorsAgg[0]?.count ?? 0,
+    pendingOperatorVerifications: pendingOperatorsAgg[0]?.count ?? 0,
+    totalBatches: totalBatchesAgg[0]?.count ?? 0,
     totalRevenue: revenueAgg[0]?.totalRevenue ?? 0,
     validTransactions: revenueAgg[0]?.totalTransactions ?? 0,
     charts: {
@@ -147,9 +150,15 @@ export const getAdminOverview = async () => {
 
 export const getOperatorOverview = async (operator: CurrentUser) => {
   const email = operator.email.toLowerCase();
-  const [totalBatches, openBatches, soldAgg, revenueAgg] = await Promise.all([
-    BatchModel.countDocuments({ operatorEmail: email }),
-    BatchModel.countDocuments({ operatorEmail: email, status: "open" }),
+  const [totalBatchesAgg, openBatchesAgg, soldAgg, revenueAgg] = await Promise.all([
+    BatchModel.aggregate([
+      { $match: { operatorEmail: email } },
+      { $group: { _id: null, count: { $sum: 1 } } },
+    ]),
+    BatchModel.aggregate([
+      { $match: { operatorEmail: email, status: "open" } },
+      { $group: { _id: null, count: { $sum: 1 } } },
+    ]),
     OrderModel.aggregate([
       { $match: { operatorEmail: email, paymentStatus: "paid", status: { $nin: ["failed", "cancelled"] } } },
       { $group: { _id: null, totalKgSold: { $sum: "$quantityKg" } } },
@@ -161,8 +170,8 @@ export const getOperatorOverview = async (operator: CurrentUser) => {
   ]);
 
   return {
-    totalBatches,
-    openBatches,
+    totalBatches: totalBatchesAgg[0]?.count ?? 0,
+    openBatches: openBatchesAgg[0]?.count ?? 0,
     totalKgSold: soldAgg[0]?.totalKgSold ?? 0,
     totalRevenue: revenueAgg[0]?.totalRevenue ?? 0,
     isVerified: operator.isVerified,
@@ -171,9 +180,15 @@ export const getOperatorOverview = async (operator: CurrentUser) => {
 
 export const getBuyerOverview = async (buyer: CurrentUser) => {
   const email = buyer.email.toLowerCase();
-  const [totalOrders, activeOrders, quantityAgg, spendingAgg] = await Promise.all([
-    OrderModel.countDocuments({ buyerEmail: email }),
-    OrderModel.countDocuments({ buyerEmail: email, status: { $in: ["confirmed", "dispatched"] } }),
+  const [totalOrdersAgg, activeOrdersAgg, quantityAgg, spendingAgg] = await Promise.all([
+    OrderModel.aggregate([
+      { $match: { buyerEmail: email } },
+      { $group: { _id: null, count: { $sum: 1 } } },
+    ]),
+    OrderModel.aggregate([
+      { $match: { buyerEmail: email, status: { $in: ["confirmed", "dispatched"] } } },
+      { $group: { _id: null, count: { $sum: 1 } } },
+    ]),
     OrderModel.aggregate([
       { $match: { buyerEmail: email, paymentStatus: "paid" } },
       { $group: { _id: null, totalKgPurchased: { $sum: "$quantityKg" } } },
@@ -185,8 +200,8 @@ export const getBuyerOverview = async (buyer: CurrentUser) => {
   ]);
 
   return {
-    totalOrders,
-    activeOrders,
+    totalOrders: totalOrdersAgg[0]?.count ?? 0,
+    activeOrders: activeOrdersAgg[0]?.count ?? 0,
     totalKgPurchased: quantityAgg[0]?.totalKgPurchased ?? 0,
     totalSpent: spendingAgg[0]?.totalSpent ?? 0,
   };

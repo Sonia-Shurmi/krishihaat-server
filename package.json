@@ -9,7 +9,8 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "seed": "tsx src/scripts/seed.ts",
-    "provision:admin": "tsx src/scripts/provision-admin.ts"
+    "provision:admin": "tsx src/scripts/provision-admin.ts",
+    "test": "tsx --test src/**/*.test.ts"
   },
   "keywords": [],
   "author": "",

@@ -5,6 +5,7 @@ import {
   type User,
 } from "better-auth";
 import { APIError } from "better-auth/api";
+import { hashPassword } from "better-auth/crypto";
 import { jwt } from "better-auth/plugins";
 import { mongoClient, mongoDb } from "../config/database.js";
 import { env } from "../config/env.js";
@@ -15,6 +16,7 @@ import {
   hashProvisioningToken,
   type AdminProvisioningLockRecord,
 } from "./admin-provisioning.js";
+import { isStrongPassword, passwordPolicyMessage } from "../shared/utils/password.js";
 
 const readText = (value: unknown): string | null => {
   if (typeof value !== "string") {
@@ -45,6 +47,16 @@ const createAuthOptions = (autoSignIn: boolean) =>
       enabled: true,
       minPasswordLength: 6,
       autoSignIn,
+      // BetterAuth only checks length. Wrap its hasher so every password
+      // created through sign-up or admin provisioning follows the assignment rule.
+      password: {
+        hash: async (password: string) => {
+          if (!isStrongPassword(password)) {
+            throw new APIError("BAD_REQUEST", { message: passwordPolicyMessage() });
+          }
+          return hashPassword(password);
+        },
+      },
     },
 
     ...(googleOAuthCredentials

@@ -4,9 +4,9 @@ import { requireSeedCredentials } from "./seed-preflight.js";
 
 const completeCredentials = {
   adminEmail: "admin@example.test",
-  adminPassword: "admin-secret",
-  operatorPassword: "operator-secret",
-  buyerPassword: "buyer-secret",
+  adminPassword: "Admin-secret",
+  operatorPassword: "Operator-secret",
+  buyerPassword: "Buyer-secret",
 };
 
 test("seed preflight rejects every missing or whitespace-only required value", () => {
@@ -34,19 +34,26 @@ test("seed preflight rejects reused passwords", () => {
   );
 });
 
+test("seed preflight rejects passwords that miss the assignment rules", () => {
+  assert.throws(
+    () => requireSeedCredentials({ ...completeCredentials, buyerPassword: "buyer-secret" }),
+    /BUYER_SEED_PASSWORD does not meet the configured password policy/,
+  );
+});
+
 test("seed preflight returns trimmed credentials without revealing them in errors", () => {
   assert.deepEqual(
     requireSeedCredentials({
       adminEmail: " admin@example.test ",
-      adminPassword: " admin-secret ",
-      operatorPassword: " operator-secret ",
-      buyerPassword: " buyer-secret ",
+      adminPassword: " Admin-secret ",
+      operatorPassword: " Operator-secret ",
+      buyerPassword: " Buyer-secret ",
     }),
     {
       adminEmail: "admin@example.test",
-      adminPassword: "admin-secret",
-      operatorPassword: "operator-secret",
-      buyerPassword: "buyer-secret",
+      adminPassword: "Admin-secret",
+      operatorPassword: "Operator-secret",
+      buyerPassword: "Buyer-secret",
     },
   );
 });
