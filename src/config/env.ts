@@ -62,6 +62,8 @@ export const env = Object.freeze({
   GOOGLE_CLIENT_SECRET: googleOAuthCredentials?.clientSecret,
   SERVER_PUBLIC_URL: readOptional("SERVER_PUBLIC_URL"),
   GEMINI_API_KEY: readOptional("GEMINI_API_KEY"),
+  GEMINI_MODEL: readOptional("GEMINI_MODEL") ?? "gemini-3.8-flash",
+  CHATBOT_REQUIRE_AUTH: readBoolean("CHATBOT_REQUIRE_AUTH", true),
   SSLCOMMERZ_STORE_ID: readOptional("SSLCOMMERZ_STORE_ID"),
   SSLCOMMERZ_STORE_PASSWORD: readOptional("SSLCOMMERZ_STORE_PASSWORD"),
   SSLCOMMERZ_IS_SANDBOX: readBoolean("SSLCOMMERZ_IS_SANDBOX", true),

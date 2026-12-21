@@ -1,4 +1,4 @@
-﻿import { env } from "../../config/env.js";
+import { env } from "../../config/env.js";
 import { CropModel } from "../crop/crop.model.js";
 import { BatchModel } from "../batch/batch.model.js";
 import { AppError, badRequest } from "../../shared/utils/AppError.js";
@@ -53,7 +53,7 @@ const buildContext = async () => {
   };
 };
 
-export const askHarvestAssistant = async (body: unknown, _buyer: CurrentUser) => {
+export const askHarvestAssistant = async (body: unknown, _buyer: CurrentUser | undefined) => {
   const { message, history } = parseBody(body);
   const apiKey = env.GEMINI_API_KEY;
   if (!apiKey) throw new AppError(503, "The harvest assistant is not configured on the server.");
@@ -79,28 +79,34 @@ export const askHarvestAssistant = async (body: unknown, _buyer: CurrentUser) =>
     },
   ];
 
-  const response = await fetch(
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents,
-        generationConfig: { temperature: 0.4, maxOutputTokens: 500 },
-      }),
-    },
-  );
+  let response: Response;
+  try {
+    response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.GEMINI_MODEL)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents,
+          generationConfig: { temperature: 0.4, maxOutputTokens: 500 },
+        }),
+      },
+    );
+  } catch {
+    throw new AppError(502, "The harvest assistant is temporarily unavailable. Please try again.");
+  }
 
   const responseText = await response.text();
   let data: unknown;
   try {
     data = responseText ? JSON.parse(responseText) : null;
   } catch {
-    throw new AppError(502, "The harvest assistant returned an invalid response.");
+    throw new AppError(502, "The harvest assistant returned an invalid response. Please try again.");
   }
 
   if (!response.ok) {
+    // Keep provider details server-side; return a friendly message to the client.
     throw new AppError(502, "The harvest assistant is temporarily unavailable. Please try again.");
   }
 

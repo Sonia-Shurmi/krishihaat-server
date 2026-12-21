@@ -155,3 +155,35 @@ npm start
 5. Configure SSLCommerz sandbox credentials first, expose the callback routes, and complete success, failure, cancellation, and stock-race checks before any live-payment configuration.
 6. Configure `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_APP_URL` in the client deployment, then verify registration, login, direct nested-route reloads, buyer ordering, operator verification, admin operations, and payment reconciliation.
 7. Run `npm run build` and `npm start`; check the deployed health endpoint and browser flows. A successful build alone does not verify production authentication or payment.
+
+## Submission
+
+- Live URL: add deployed client URL after Vercel deployment.
+- Client repository: add client GitHub repository URL.
+- Server repository: add server GitHub repository URL.
+
+### Demo credentials (safe handling)
+
+The assignment requests admin/operator/buyer credentials, but real passwords must not be committed to this repository or README.
+
+- Admin: provisioned server-side with `ADMIN_SEED_EMAIL` / `ADMIN_SEED_PASSWORD` env vars (`npm run provision:admin`). Share the deployed admin email/password through the agreed submission channel only.
+- Demo operator/buyer accounts: created by `npm run seed` using `*_SEED_EMAIL` / `*_SEED_PASSWORD` env vars (no default passwords). Share deployed demo credentials through the agreed submission channel only.
+
+### AI feature
+
+- Feature: **Harvest Assistant** chatbot for buyers.
+- Endpoint: `POST /api/ai/harvest-assistant` (protected by `verifyToken + verifyUser` by default; `CHATBOT_REQUIRE_AUTH=false` is an explicit opt-out only).
+- How it works: the client sends the chat message/history to the KrishiHaat API. The server loads real active crops and open batches from MongoDB, builds a KrishiHaat-specific system instruction, then calls Google Gemini (`GEMINI_MODEL`, default `gemini-3.8-flash`) using `GEMINI_API_KEY` from server env only.
+- Safety/UX: no Gemini key in client code; provider errors are returned as friendly messages; the assistant is instructed not to invent stock/prices and not to expose secrets.
+
+### Key packages
+
+- Express 5, TypeScript, tsx
+- Better Auth + Mongo adapter (`better-auth`, `@better-auth/mongo-adapter`)
+- MongoDB driver + Mongoose
+- `jose` / JWT verification support
+- `cors`, `dotenv`, `bcryptjs`
+
+### Environment variable names (no values)
+
+See `.env.example`. Includes: `PORT`, `MONGODB_URI`, `MONGODB_DB`, `MONGODB_TRANSACTIONS`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `CLIENT_ORIGIN`, `SERVER_PUBLIC_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `CHATBOT_REQUIRE_AUTH`, `IMGBB_API_KEY`, `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASSWORD`, `SSLCOMMERZ_IS_SANDBOX`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and seed/provisioning `*_SEED_*` variables. Never commit real values.

@@ -22,10 +22,17 @@ let connectionPromise: Promise<void> | null = null;
 
 export const connectDatabase = (): Promise<void> => {
   if (!connectionPromise) {
-    connectionPromise = mongoClient.connect().then(() => {
-      mongooseConnection.setClient(mongoClient);
-      console.log("MongoDB client connected");
-    });
+    connectionPromise = mongoClient
+      .connect()
+      .then(() => {
+        mongooseConnection.setClient(mongoClient);
+        console.log("MongoDB client connected");
+      })
+      .catch((error: unknown) => {
+        // Allow the next request/startup attempt to retry after a transient failure.
+        connectionPromise = null;
+        throw error;
+      });
   }
 
   return connectionPromise;
