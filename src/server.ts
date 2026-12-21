@@ -11,6 +11,7 @@ import { orderRoutes } from "./modules/order/order.routes.js";
 import { paymentRoutes } from "./modules/payment/payment.routes.js";
 import { userRoutes } from "./modules/user/user.routes.js";
 import { aiRoutes } from "./modules/ai/ai.routes.js";
+import { adminAliasRoutes, operatorAliasRoutes } from "./modules/user/user.routes.js";
 import { errorHandler } from "./shared/middlewares/errorHandler.js";
 import { notFoundHandler } from "./shared/middlewares/validateRequest.js";
 
@@ -67,7 +68,10 @@ app.use("/api/crops", cropRoutes);
 app.use("/api/batches", batchRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/payments", paymentRoutes);
+app.use("/api/payment", paymentRoutes); // assignment-name alias
 app.use("/api/users", userRoutes);
+app.use("/api/admin", adminAliasRoutes); // assignment-name aliases
+app.use("/api/operator", operatorAliasRoutes); // assignment-name aliases
 app.use("/api/ai", aiRoutes);
 
 app.use(notFoundHandler);

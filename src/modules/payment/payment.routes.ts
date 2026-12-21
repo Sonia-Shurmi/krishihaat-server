@@ -6,6 +6,7 @@ export const paymentRoutes = Router();
 
 // Buyer initiates payment for their own pending order (provider: sslcommerz|stripe)
 paymentRoutes.post("/initiate", verifyToken, verifyUser, paymentController.initiatePayment);
+paymentRoutes.post("/init", verifyToken, verifyUser, paymentController.initiatePayment); // assignment alias
 paymentRoutes.get("/my", verifyToken, verifyUser, paymentController.getMyPayments);
 
 // Admin
