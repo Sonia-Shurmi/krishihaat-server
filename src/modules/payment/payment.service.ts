@@ -442,11 +442,48 @@ export const handleSslSuccess = async (tranIdParam: string, body: unknown) => {
   return redirectForSslResult(result, tranId, "success");
 };
 
+const recordUnverifiedSslOutcome = async (
+  tranId: string,
+  status: "FAILED" | "CANCELLED",
+): Promise<SslCallbackResult> => {
+  const order = await OrderModel.findOne({ tranId }).lean();
+  if (!order) return { kind: "not_found" };
+
+  // Never overwrite a validated payment. If it's already paid/refund-pending, just redirect safely.
+  if (order.paymentStatus === "paid" || order.paymentStatus === "refund_pending") {
+    return { kind: "settled", orderId: String(order._id), result: { kind: "already_paid" } as Awaited<ReturnType<typeof applyValidPayment>> };
+  }
+
+  await createPaymentRecordOnce({
+    orderId: order._id,
+    batchId: order.batchId,
+    provider: "sslcommerz",
+    tranId: order.tranId,
+    valId: "",
+    amount: order.totalAmount,
+    currency: "BDT",
+    status,
+    cardType: "",
+    buyerEmail: order.buyerEmail,
+    operatorEmail: order.operatorEmail,
+    cropName: order.cropName,
+  });
+
+  if (status === "FAILED") await markOrderFailed(order._id, order.tranId);
+  else await markOrderCancelled(order._id, order.tranId);
+
+  return { kind: status === "FAILED" ? "failed" : "cancelled", orderId: String(order._id) };
+};
+
 export const handleSslFail = async (tranIdParam: string, body: unknown) => {
   const cb = extractCallback(body);
   const tranId = tranIdParam || cb.tranId;
   if (!tranId || (cb.tranId && cb.tranId !== tranId)) {
     return redirectToClient("fail", { reason: "payment_unconfirmed", tranId, provider: "sslcommerz" });
+  }
+  // Some fail redirects may not include val_id; do not confirm payment, but record a safe failure.
+  if (!cb.valId) {
+    return redirectForSslResult(await recordUnverifiedSslOutcome(tranId, "FAILED"), tranId, "fail");
   }
   return redirectForSslResult(
     await processSslCallback(tranId, cb.valId, cb.cardType),
@@ -460,6 +497,10 @@ export const handleSslCancel = async (tranIdParam: string, body: unknown) => {
   const tranId = tranIdParam || cb.tranId;
   if (!tranId || (cb.tranId && cb.tranId !== tranId)) {
     return redirectToClient("cancel", { reason: "payment_unconfirmed", tranId, provider: "sslcommerz" });
+  }
+  // Some cancel redirects may not include val_id; do not confirm payment, but record a safe cancellation.
+  if (!cb.valId) {
+    return redirectForSslResult(await recordUnverifiedSslOutcome(tranId, "CANCELLED"), tranId, "cancel");
   }
   return redirectForSslResult(
     await processSslCallback(tranId, cb.valId, cb.cardType),
