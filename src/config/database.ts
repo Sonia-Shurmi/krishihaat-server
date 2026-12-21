@@ -38,6 +38,8 @@ export const connectDatabase = (): Promise<void> => {
   return connectionPromise;
 };
 
+export const isDatabaseConnected = (): boolean => mongooseConnection.readyState === 1;
+
 export const closeDatabase = async (): Promise<void> => {
   await mongooseConnection.close();
   await mongoClient.close();

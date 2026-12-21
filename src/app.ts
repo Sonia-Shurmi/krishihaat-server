@@ -1,7 +1,7 @@
 import cors from "cors";
 import express, { Request, Response } from "express";
 import { toNodeHandler } from "better-auth/node";
-import { connectDatabase } from "./config/database.js";
+import { connectDatabase, isDatabaseConnected } from "./config/database.js";
 import { env } from "./config/env.js";
 import { auth } from "./lib/auth.js";
 import { protectedTestRoutes } from "./routes/protected-test.routes.js";
@@ -65,6 +65,22 @@ app.get("/", (_req: Request, res: Response) => {
   res.status(200).json({
     success: true,
     message: "KrishiHaat API is running!",
+  });
+});
+
+app.get("/api/health", (_req: Request, res: Response) => {
+  const database = isDatabaseConnected() ? "connected" : "disconnected";
+  const healthy = database === "connected";
+  res.status(healthy ? 200 : 503).json({
+    status: healthy ? "ok" : "degraded",
+    database,
+    features: {
+      google: Boolean(env.GOOGLE_CLIENT_ID),
+      sslcommerz: Boolean(env.SSLCOMMERZ_STORE_ID && env.SSLCOMMERZ_STORE_PASSWORD),
+      stripe: Boolean(env.STRIPE_SECRET_KEY),
+      ai: Boolean(env.GEMINI_API_KEY),
+    },
+    sslcommerzSandbox: env.SSLCOMMERZ_IS_SANDBOX,
   });
 });
 
