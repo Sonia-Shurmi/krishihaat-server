@@ -69,4 +69,5 @@ export const env = Object.freeze({
   SSLCOMMERZ_IS_SANDBOX: readBoolean("SSLCOMMERZ_IS_SANDBOX", true),
   STRIPE_SECRET_KEY: readOptional("STRIPE_SECRET_KEY"),
   STRIPE_WEBHOOK_SECRET: readOptional("STRIPE_WEBHOOK_SECRET"),
+  IMGBB_API_KEY: readOptional("IMGBB_API_KEY"),
 });

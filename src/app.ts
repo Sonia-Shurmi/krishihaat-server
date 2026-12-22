@@ -11,6 +11,7 @@ import { orderRoutes } from "./modules/order/order.routes.js";
 import { paymentRoutes } from "./modules/payment/payment.routes.js";
 import { userRoutes } from "./modules/user/user.routes.js";
 import { aiRoutes } from "./modules/ai/ai.routes.js";
+import { uploadRoutes } from "./modules/upload/upload.routes.js";
 import { adminAliasRoutes, operatorAliasRoutes } from "./modules/user/user.routes.js";
 import { errorHandler } from "./shared/middlewares/errorHandler.js";
 import { notFoundHandler } from "./shared/middlewares/validateRequest.js";
@@ -51,7 +52,7 @@ app.use((req, res, next) => {
     next();
     return;
   }
-  express.json()(req, res, next);
+  express.json({ limit: "5mb" })(req, res, next);
 });
 app.use((req, res, next) => {
   if (req.originalUrl.startsWith("/api/payments/stripe/webhook")) {
@@ -96,6 +97,7 @@ app.use("/api/users", userRoutes);
 app.use("/api/admin", adminAliasRoutes); // assignment-name aliases
 app.use("/api/operator", operatorAliasRoutes); // assignment-name aliases
 app.use("/api/ai", aiRoutes);
+app.use("/api/uploads", uploadRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
