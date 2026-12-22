@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "maxDuration": 30,
   "rewrites": [
     { "source": "/(.*)", "destination": "/api" }
   ]

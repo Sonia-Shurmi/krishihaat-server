@@ -9,7 +9,15 @@ import { env } from "./env.js";
  */
 const mongoConnectionString = new ConnectionString(env.MONGODB_URI);
 mongoConnectionString.pathname = `/${env.MONGODB_DB}`;
-export const mongoClient = new MongoClient(mongoConnectionString.toString());
+// Short timeouts keep serverless cold starts from hitting Vercel's function timeout
+// and let the API return a clear error instead of hanging when MongoDB is slow.
+export const mongoClient = new MongoClient(mongoConnectionString.toString(), {
+  serverSelectionTimeoutMS: 8000,
+  connectTimeoutMS: 8000,
+  socketTimeoutMS: 20000,
+  maxPoolSize: 10,
+  minPoolSize: 0,
+});
 export const mongoDb = mongoClient.db(env.MONGODB_DB);
 
 /**
