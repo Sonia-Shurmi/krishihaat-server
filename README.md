@@ -173,7 +173,7 @@ The assignment requests admin/operator/buyer credentials, but real passwords mus
 
 - Feature: **Harvest Assistant** chatbot for buyers.
 - Endpoint: `POST /api/ai/harvest-assistant` (protected by `verifyToken + verifyUser` by default; `CHATBOT_REQUIRE_AUTH=false` is an explicit opt-out only).
-- How it works: the client sends the chat message/history to the KrishiHaat API. The server loads real active crops and open batches from MongoDB, builds a KrishiHaat-specific system instruction, then calls Google Gemini (`GEMINI_MODEL`, default `gemini-3.8-flash`) using `GEMINI_API_KEY` from server env only.
+- How it works: the client sends the chat message/history to the KrishiHaat API. The server loads real active crops and open batches from MongoDB, builds a KrishiHaat-specific system instruction, then calls Google Gemini (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`) using `GEMINI_API_KEY` from server env only.
 - Safety/UX: no Gemini key in client code; provider errors are returned as friendly messages; the assistant is instructed not to invent stock/prices and not to expose secrets.
 
 ### Key packages
